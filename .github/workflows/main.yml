@@ -1,0 +1,91 @@
+name: NFT Alert Monitor
+
+on:
+  schedule:
+    # Запускается каждые 5 минут
+    - cron: '*/5 * * * *'
+  workflow_dispatch: # Позволяет запустить вручную для теста
+
+jobs:
+  check-alerts:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Check Alerts & Send Notifications
+        uses: actions/github-script@v6
+        with:
+          script: |
+            // Импорт Supabase клиент через CDN (работает в Actions без npm install)
+            const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+            
+            const supabaseUrl = process.env.SUPABASE_URL;
+            const supabaseKey = process.env.SUPABASE_KEY;
+            const tgToken = process.env.TG_BOT_TOKEN;
+            
+            console.log("🚀 Starting monitor job...");
+            
+            const supabase = createClient(supabaseUrl, supabaseKey);
+            
+            // 1. Получаем активные алерты из базы
+            const { data: alerts, error } = await supabase
+              .from('user_alerts')
+              .select('*')
+              .eq('is_active', true);
+              
+            if (error) {
+              console.error("❌ Supabase Error:", error);
+              return;
+            }
+            
+            console.log(`Found ${alerts.length} active alerts`);
+            
+            // 2. Проходим по каждому алерту
+            for (const alert of alerts) {
+              // ЭМУЛЯЦИЯ ПОИСКА (для теста MVP)
+              // В реальности здесь был бы fetch к API Fragment/Getgems
+              // Сейчас мы симулируем, что нашли лот дешевле лимита
+              
+              const mockPrice = alert.max_price_ton - 0.5; 
+              
+              // Если цена положительная (симуляция успеха)
+              if (mockPrice > 0) { 
+                const message = `🔥 <b>Найдено!</b>\n\n` +
+                                `🎁 <b>${alert.collection_name} #XYZ</b>\n` +
+                                `💰 Цена: <b>${mockPrice.toFixed(2)} TON</b>\n` +
+                                `📉 Ниже твоего лимита (${alert.max_price_ton} TON)\n\n` +
+                                `👉 <a href="https://fragment.com">Открыть лот</a>`;
+                
+                try {
+                  // Отправка в Telegram
+                  const response = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                      chat_id: alert.user_id,
+                      text: message,
+                      parse_mode: 'HTML'
+                    })
+                  });
+                  
+                  if (response.ok) {
+                    console.log(`✅ Sent to ${alert.user_id}`);
+                    // Обновляем время уведомления, чтобы не спамить
+                    await supabase
+                      .from('user_alerts')
+                      .update({ last_notified_at: new Date().toISOString() })
+                      .eq('id', alert.id);
+                  } else {
+                     console.error("TG API Error:", await response.text());
+                  }
+                } catch (e) {
+                  console.error("Fetch Error:", e);
+                }
+              }
+            }
+          
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+  TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
