@@ -9,62 +9,64 @@ jobs:
   check-alerts:
     runs-on: ubuntu-latest
     steps:
-      # 1. Скачиваем код репозитория
-      - name: Checkout code
+      # ШАГ 1: Скачиваем файлы репозитория (ОБЯЗАТЕЛЬНО!)
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Устанавливаем Node.js
+      # ШАГ 2: Настраиваем Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # 3. Устанавливаем библиотеку Supabase
-      - name: Install dependencies
+      # ШАГ 3: Устанавливаем Supabase через npm (решает ошибку ESM)
+      - name: Install Supabase
         run: npm install @supabase/supabase-js
 
-      # 4. Запускаем наш скрипт
-      - name: Check Alerts & Send Notifications
+      # ШАГ 4: Запускаем скрипт
+      - name: Run Monitor Script
         uses: actions/github-script@v7
         with:
           script: |
+            // Используем require, так как мы установили пакет через npm
             const { createClient } = require('@supabase/supabase-js');
             
             const supabaseUrl = process.env.SUPABASE_URL;
             const supabaseKey = process.env.SUPABASE_KEY;
             const tgToken = process.env.TG_BOT_TOKEN;
             
-            console.log("🚀 Starting monitor job...");
+            console.log("🚀 Запуск монитора...");
             
             const supabase = createClient(supabaseUrl, supabaseKey);
             
-            // Получаем активные алерты
+            // Получаем алерты
             const { data: alerts, error } = await supabase
               .from('user_alerts')
               .select('*')
               .eq('is_active', true);
               
             if (error) {
-              console.error("❌ Supabase Error:", error);
+              console.error("❌ Ошибка базы:", error);
               return;
             }
             
-            console.log(`Found ${alerts?.length || 0} active alerts`);
+            console.log(`Найдено алертов: ${alerts?.length || 0}`);
             
-            // Проходим по каждому алерту
+            // Проверяем каждый алерт
             for (const alert of (alerts || [])) {
-              // ЭМУЛЯЦИЯ ПОИСКА (для теста MVP)
-              const mockPrice = alert.max_price_ton - 0.5; 
+              // СИМУЛЯЦИЯ НАХОДКИ (для теста)
+              const foundPrice = alert.max_price_ton - 0.5; 
               
-              if (mockPrice > 0) { 
-                const message = `🔥 <b>Найдено!</b>\n\n` +
-                                `🎁 <b>${alert.collection_name} #XYZ</b>\n` +
-                                `💰 Цена: <b>${mockPrice.toFixed(2)} TON</b>\n` +
-                                `📉 Ниже твоего лимита (${alert.max_price_ton} TON)\n\n` +
-                                `👉 <a href="https://fragment.com">Открыть лот</a>`;
+              if (foundPrice > 0) { 
+                const message = `🔥 <b>НАЙДЕНО!</b>\n\n` +
+                                `🎁 <b>${alert.collection_name}</b>\n` +
+                                `💰 Цена: <b>${foundPrice.toFixed(2)} TON</b>\n` +
+                                `📉 Ниже лимита (${alert.max_price_ton} TON)`;
                 
                 try {
-                  const response = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+                  // Отправка в Telegram
+                  const url = `https://api.telegram.org/bot${tgToken}/sendMessage`;
+                  const response = await fetch(url, {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
@@ -75,16 +77,12 @@ jobs:
                   });
                   
                   if (response.ok) {
-                    console.log(`✅ Sent to ${alert.user_id}`);
-                    await supabase
-                      .from('user_alerts')
-                      .update({ last_notified_at: new Date().toISOString() })
-                      .eq('id', alert.id);
+                    console.log(`✅ Отправлено пользователю ${alert.user_id}`);
                   } else {
-                     console.error("TG API Error:", await response.text());
+                    console.error("Ошибка Telegram:", await response.text());
                   }
                 } catch (e) {
-                  console.error("Fetch Error:", e);
+                  console.error("Ошибка сети:", e);
                 }
               }
             }
