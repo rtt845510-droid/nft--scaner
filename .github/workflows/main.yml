@@ -1,72 +1,121 @@
-name: NFT Alert Monitor
+name: NFT Alert Monitor (Real MRKT Data)
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/5 * * * *' # Каждые 5 минут
   workflow_dispatch:
 
 jobs:
   check-alerts:
     runs-on: ubuntu-latest
     steps:
-      # ШАГ 1: Скачиваем файлы репозитория (ОБЯЗАТЕЛЬНО!)
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      # ШАГ 2: Настраиваем Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # ШАГ 3: Устанавливаем Supabase через npm (решает ошибку ESM)
-      - name: Install Supabase
-        run: npm install @supabase/supabase-js
+      - name: Install dependencies
+        run: npm install @supabase/supabase-js node-fetch
 
-      # ШАГ 4: Запускаем скрипт
       - name: Run Monitor Script
         uses: actions/github-script@v7
         with:
           script: |
-            // Используем require, так как мы установили пакет через npm
             const { createClient } = require('@supabase/supabase-js');
-            
+            const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
+
+            // 1. Настройки
             const supabaseUrl = process.env.SUPABASE_URL;
             const supabaseKey = process.env.SUPABASE_KEY;
             const tgToken = process.env.TG_BOT_TOKEN;
             
-            console.log("🚀 Запуск монитора...");
-            
             const supabase = createClient(supabaseUrl, supabaseKey);
             
-            // Получаем алерты
-            const { data: alerts, error } = await supabase
+            console.log("🚀 Запуск монитора MRKT...");
+
+            // 2. Получаем активные алерты из базы
+            const { data: alerts, error: dbError } = await supabase
               .from('user_alerts')
               .select('*')
               .eq('is_active', true);
               
-            if (error) {
-              console.error("❌ Ошибка базы:", error);
+            if (dbError) {
+              console.error("❌ Ошибка БД:", dbError);
               return;
             }
             
-            console.log(`Найдено алертов: ${alerts?.length || 0}`);
-            
-            // Проверяем каждый алерт
-            for (const alert of (alerts || [])) {
-              // СИМУЛЯЦИЯ НАХОДКИ (для теста)
-              const foundPrice = alert.max_price_ton - 0.5; 
-              
-              if (foundPrice > 0) { 
-                const message = `🔥 <b>НАЙДЕНО!</b>\n\n` +
-                                `🎁 <b>${alert.collection_name}</b>\n` +
-                                `💰 Цена: <b>${foundPrice.toFixed(2)} TON</b>\n` +
-                                `📉 Ниже лимита (${alert.max_price_ton} TON)`;
+            if (!alerts || alerts.length === 0) {
+              console.log("Нет активных алертов. Ждем...");
+              return;
+            }
+
+            console.log(`Найдено ${alerts.length} алертов. Проверяем цены...`);
+
+            // 3. Проходим по каждому алерту
+            for (const alert of alerts) {
+              try {
+                // А) Ищем коллекцию на MRKT (Getgems)
+                // Используем их публичный API v2
+                const searchUrl = `https://api.getgems.io/graphql`;
                 
-                try {
-                  // Отправка в Telegram
-                  const url = `https://api.telegram.org/bot${tgToken}/sendMessage`;
-                  const response = await fetch(url, {
+                // GraphQL запрос для поиска коллекции и получения floor price (минимальной цены)
+                const query = `
+                  query SearchCollection($query: String!) {
+                    searchCollections(query: $query, limit: 1) {
+                      collection {
+                        id
+                        name
+                        meta {
+                          floorPrice
+                        }
+                      }
+                    }
+                  }
+                `;
+
+                const response = await fetch(searchUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ 
+                    query: query, 
+                    variables: { query: alert.collection_name } 
+                  })
+                });
+
+                const json = await response.json();
+                const collectionData = json.data?.searchCollections?.[0]?.collection;
+
+                if (!collectionData) {
+                  console.log(`⚠️ Коллекция "${alert.collection_name}" не найдена на MRKT.`);
+                  continue;
+                }
+
+                // Б) Получаем цену (floorPrice приходит в nanotons, делим на 1e9)
+                const floorPriceNano = collectionData.meta?.floorPrice;
+                
+                if (!floorPriceNano) {
+                  console.log(`⚠️ У коллекции "${alert.collection_name}" нет floor price.`);
+                  continue;
+                }
+
+                const floorPriceTon = floorPriceNano / 1000000000;
+                console.log(`📊 ${alert.collection_name}: Floor Price = ${floorPriceTon} TON`);
+
+                // В) Сравниваем с лимитом пользователя
+                if (floorPriceTon <= alert.max_price_ton) {
+                  console.log(`🔥 НАЙДЕНО! ${floorPriceTon} < ${alert.max_price_ton}`);
+                  
+                  const message = `🔥 <b>НАЙДЕНО НА MRKT!</b>\n\n` +
+                                  `🎁 <b>${collectionData.name}</b>\n` +
+                                  `💰 Floor Price: <b>${floorPriceTon.toFixed(2)} TON</b>\n` +
+                                  `📉 Ниже твоего лимита (${alert.max_price_ton} TON)\n\n` +
+                                  `👉 <a href="https://getgems.io/collection/${collectionData.id}">Смотреть на бирже</a>`;
+                  
+                  // Г) Отправляем в Telegram
+                  const tgResponse = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
@@ -75,15 +124,24 @@ jobs:
                       parse_mode: 'HTML'
                     })
                   });
-                  
-                  if (response.ok) {
-                    console.log(`✅ Отправлено пользователю ${alert.user_id}`);
+
+                  if (tgResponse.ok) {
+                    console.log(`✅ Уведомление отправлено пользователю ${alert.user_id}`);
+                    
+                    // Д) Обновляем время последнего уведомления, чтобы не спамить
+                    await supabase
+                      .from('user_alerts')
+                      .update({ last_notified_at: new Date().toISOString() })
+                      .eq('id', alert.id);
                   } else {
-                    console.error("Ошибка Telegram:", await response.text());
+                    console.error("Ошибка Telegram:", await tgResponse.text());
                   }
-                } catch (e) {
-                  console.error("Ошибка сети:", e);
+                } else {
+                  console.log(`✅ Цена OK (${floorPriceTon} > ${alert.max_price_ton}), ждем снижения.`);
                 }
+
+              } catch (err) {
+                console.error(`Ошибка при проверке ${alert.collection_name}:`, err);
               }
             }
           github-token: ${{ secrets.GITHUB_TOKEN }}
