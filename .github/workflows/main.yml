@@ -1,152 +1,127 @@
-name: NFT Alert Monitor (Real MRKT Data)
+name: NFT Monitor
 
 on:
   schedule:
-    - cron: '*/5 * * * *' # Каждые 5 минут
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:
-  check-alerts:
+  monitor:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm install @supabase/supabase-js node-fetch
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm install @supabase/supabase-js node-fetch
-
-      - name: Run Monitor Script
+      - name: Run monitor
         uses: actions/github-script@v7
         with:
           script: |
             const { createClient } = require('@supabase/supabase-js');
             const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
-
-            // 1. Настройки
-            const supabaseUrl = process.env.SUPABASE_URL;
-            const supabaseKey = process.env.SUPABASE_KEY;
+            const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
             const tgToken = process.env.TG_BOT_TOKEN;
-            
-            const supabase = createClient(supabaseUrl, supabaseKey);
-            
-            console.log("🚀 Запуск монитора MRKT...");
 
-            // 2. Получаем активные алерты из базы
-            const { data: alerts, error: dbError } = await supabase
-              .from('user_alerts')
-              .select('*')
-              .eq('is_active', true);
-              
-            if (dbError) {
-              console.error("❌ Ошибка БД:", dbError);
-              return;
-            }
-            
-            if (!alerts || alerts.length === 0) {
-              console.log("Нет активных алертов. Ждем...");
-              return;
+            function getBeauty(id) {
+              if (!id) return null;
+              const s = id.toString(), n = parseInt(s);
+              if (isNaN(n)) return null;
+              if (n <= 100) return 'Elite';
+              if (/^(.)\1+$/.test(s)) return 'Repdigit';
+              if (s === s.split('').reverse().join('')) return 'Palindrome';
+              let up=true, dn=true;
+              for(let i=0;i<s.length-1;i++){
+                if(parseInt(s[i+1])!==parseInt(s[i])+1) up=false;
+                if(parseInt(s[i+1])!==parseInt(s[i])-1) dn=false;
+              }
+              if(up||dn) return 'Ladder';
+              if(n<=1000) return 'Special';
+              if(n%1000===0||n%100===0) return 'Round';
+              return null;
             }
 
-            console.log(`Найдено ${alerts.length} алертов. Проверяем цены...`);
+            const {data: alerts} = await supabase.from('user_alerts').select('*').eq('is_active', true);
+            if(!alerts?.length){ console.log('No alerts'); return; }
+            console.log(`Alerts: ${alerts.length}`);
 
-            // 3. Проходим по каждому алерту
-            for (const alert of alerts) {
-              try {
-                // А) Ищем коллекцию на MRKT (Getgems)
-                // Используем их публичный API v2
-                const searchUrl = `https://api.getgems.io/graphql`;
-                
-                // GraphQL запрос для поиска коллекции и получения floor price (минимальной цены)
-                const query = `
-                  query SearchCollection($query: String!) {
-                    searchCollections(query: $query, limit: 1) {
-                      collection {
-                        id
-                        name
-                        meta {
-                          floorPrice
-                        }
-                      }
-                    }
+            for(const a of alerts){
+              const last = a.last_notified_at ? new Date(a.last_notified_at) : null;
+              if(last && (Date.now()-last) < 3600000) continue;
+
+              const sr = await fetch('https://api.getgems.io/graphql',{
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({
+                  query:`query S($q:String!){searchCollections(query:$q,limit:1){collection{id name}}}`,
+                  variables:{q: a.collection_name}
+                })
+              });
+              const sd = await sr.json();
+              const colId = sd.data?.searchCollections?.[0]?.collection?.id;
+              if(!colId){ console.log(`Not found: ${a.collection_name}`); continue; }
+
+              const ir = await fetch(`https://api.getgems.io/v2/collections/${colId}/items?sort=2&limit=50`);
+              const idata = await ir.json();
+              const items = idata.data || [];
+
+              let found=null, tags=[];
+
+              for(const item of items){
+                const price = (item.price||0)/1e9;
+                const min = a.min_price_ton||0;
+                const max = a.max_price_ton||999999;
+                if(price < min*0.93) continue;
+                if(price > max*1.07) break;
+
+                const traits = item.meta?.attributes || [];
+                let match=false;
+
+                if(a.is_monochrome && a.target_background){
+                  const bg = traits.find(t=>t.trait_type?.toLowerCase().includes('background'));
+                  if(bg && bg.value?.toLowerCase()===a.target_background.toLowerCase()){
+                    match=true; tags.push(`🎨 ${a.target_background}`);
                   }
-                `;
+                } else if(a.is_monochrome){
+                  if(traits.some(t=>t.value?.toLowerCase().includes('monochrome'))){
+                    match=true; tags.push('🎨 Monochrome');
+                  }
+                }
+                if(a.is_beauty){
+                  const b = getBeauty(item.dnsItem?.address?.split(':')[1] || item.id);
+                  if(b){ match=true; tags.push(`✨ ${b}`); }
+                }
 
-                const response = await fetch(searchUrl, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
-                    query: query, 
-                    variables: { query: alert.collection_name } 
-                  })
+                if(match){ found={...item, price, tags, bg: a.target_background, beauty: tags.find(t=>t.startsWith('✨'))?.replace('✨ ','')}; break; }
+              }
+
+              if(found){
+                // 1. Пишем в findings (для вкладки "Лучшее")
+                await supabase.from('findings').insert({
+                  user_id: a.user_id,
+                  alert_id: a.id,
+                  collection_name: a.collection_name,
+                  item_id: found.id?.toString() || 'unknown',
+                  item_address: found.address,
+                  price_ton: found.price,
+                  background: a.target_background || null,
+                  beauty_type: found.beauty || null,
+                  is_monochrome: a.is_monochrome || false
                 });
 
-                const json = await response.json();
-                const collectionData = json.data?.searchCollections?.[0]?.collection;
+                // 2. Шлём в Telegram
+                const msg = `🔥 <b>НАХОДКА!</b>\n\n🎁 <b>${a.collection_name} #${found.id}</b>\n${found.tags.join(' | ')}\n💰 <b>${found.price.toFixed(2)} TON</b>\n\n👉 <a href="https://getgems.io/gift/${found.address}">Купить на MRKT</a>`;
+                await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`,{
+                  method:'POST', headers:{'Content-Type':'application/json'},
+                  body: JSON.stringify({chat_id: a.user_id, text: msg, parse_mode:'HTML'})
+                });
 
-                if (!collectionData) {
-                  console.log(`⚠️ Коллекция "${alert.collection_name}" не найдена на MRKT.`);
-                  continue;
-                }
-
-                // Б) Получаем цену (floorPrice приходит в nanotons, делим на 1e9)
-                const floorPriceNano = collectionData.meta?.floorPrice;
-                
-                if (!floorPriceNano) {
-                  console.log(`⚠️ У коллекции "${alert.collection_name}" нет floor price.`);
-                  continue;
-                }
-
-                const floorPriceTon = floorPriceNano / 1000000000;
-                console.log(`📊 ${alert.collection_name}: Floor Price = ${floorPriceTon} TON`);
-
-                // В) Сравниваем с лимитом пользователя
-                if (floorPriceTon <= alert.max_price_ton) {
-                  console.log(`🔥 НАЙДЕНО! ${floorPriceTon} < ${alert.max_price_ton}`);
-                  
-                  const message = `🔥 <b>НАЙДЕНО НА MRKT!</b>\n\n` +
-                                  `🎁 <b>${collectionData.name}</b>\n` +
-                                  `💰 Floor Price: <b>${floorPriceTon.toFixed(2)} TON</b>\n` +
-                                  `📉 Ниже твоего лимита (${alert.max_price_ton} TON)\n\n` +
-                                  `👉 <a href="https://getgems.io/collection/${collectionData.id}">Смотреть на бирже</a>`;
-                  
-                  // Г) Отправляем в Telegram
-                  const tgResponse = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                      chat_id: alert.user_id,
-                      text: message,
-                      parse_mode: 'HTML'
-                    })
-                  });
-
-                  if (tgResponse.ok) {
-                    console.log(`✅ Уведомление отправлено пользователю ${alert.user_id}`);
-                    
-                    // Д) Обновляем время последнего уведомления, чтобы не спамить
-                    await supabase
-                      .from('user_alerts')
-                      .update({ last_notified_at: new Date().toISOString() })
-                      .eq('id', alert.id);
-                  } else {
-                    console.error("Ошибка Telegram:", await tgResponse.text());
-                  }
-                } else {
-                  console.log(`✅ Цена OK (${floorPriceTon} > ${alert.max_price_ton}), ждем снижения.`);
-                }
-
-              } catch (err) {
-                console.error(`Ошибка при проверке ${alert.collection_name}:`, err);
+                // 3. Отмечаем что уведомили
+                await supabase.from('user_alerts').update({last_notified_at: new Date().toISOString()}).eq('id', a.id);
+                console.log(`✅ Sent: ${a.collection_name} → ${a.user_id}`);
               }
             }
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-env:
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-  TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
