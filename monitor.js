@@ -1,14 +1,29 @@
-if (!process.env.SUPABASE_URL || !process.env.SUPABASE_KEY || !process.env.TG_BOT_TOKEN) {
-  console.error('❌ Пустые переменные!');
-  console.error('SUPABASE_URL:', process.env.SUPABASE_URL ? 'OK' : 'ПУСТО');
-  console.error('SUPABASE_KEY:', process.env.SUPABASE_KEY ? 'OK' : 'ПУСТО');
-  console.error('TG_BOT_TOKEN:', process.env.TG_BOT_TOKEN ? 'OK' : 'ПУСТО');
+// === Диагностика переменных ===
+const URL = (process.env.SUPABASE_URL || '').trim();
+const KEY = (process.env.SUPABASE_KEY || '').trim();
+const TG  = (process.env.TG_BOT_TOKEN || '').trim();
+
+console.log('🔎 URL:', URL ? URL.slice(0, 40) : 'ПУСТО');
+console.log('🔎 KEY начало:', KEY ? KEY.slice(0, 15) + '...' : 'ПУСТО');
+console.log('🔎 KEY длина:', KEY.length);
+console.log('🔎 TG длина:', TG.length);
+
+if (!URL || !KEY || !TG) {
+  console.error('❌ Есть пустые переменные!');
   process.exit(1);
 }
-const { createClient } = require('@supabase/supabase-js');
 
-const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
-const tgToken = process.env.TG_BOT_TOKEN;
+let supabase;
+try {
+  const { createClient } = require('@supabase/supabase-js');
+  supabase = createClient(URL, KEY);
+  console.log('✅ Supabase клиент создан');
+} catch (e) {
+  console.error('❌ createClient упал:', e.message);
+  process.exit(1);
+}
+
+const tgToken = TG;
 
 // === Красивые номера ===
 function getBeauty(id) {
@@ -30,7 +45,7 @@ function getBeauty(id) {
   return null;
 }
 
-// === Telegram (встроенный fetch Node 20) ===
+// === Telegram ===
 async function sendTelegram(chatId, imageUrl, caption, mrktUrl) {
   const payload = {
     chat_id: chatId,
