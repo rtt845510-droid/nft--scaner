@@ -8,6 +8,7 @@ on:
 jobs:
   monitor:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +24,7 @@ jobs:
             const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
             const tgToken = process.env.TG_BOT_TOKEN;
 
+            // === Красивые номера ===
             function getBeauty(id) {
               if (!id) return null;
               const s = id.toString(), n = parseInt(s);
@@ -36,124 +38,191 @@ jobs:
                 if(parseInt(s[i+1])!==parseInt(s[i])-1) dn=false;
               }
               if(up||dn) return 'Ladder';
+              if(s.length===4 && s[0]===s[2] && s[1]===s[3]) return 'ABAB';
               if(n<=1000) return 'Special';
               if(n%1000===0||n%100===0) return 'Round';
               return null;
             }
 
-            const {data: alerts} = await supabase.from('user_alerts').select('*').eq('is_active', true);
-            if(!alerts?.length){ console.log('No alerts'); return; }
+            // === Telegram с картинкой + кнопкой MRKT ===
+            async function sendTelegram(chatId, imageUrl, caption, mrktUrl) {
+              const payload = {
+                chat_id: chatId,
+                parse_mode: 'HTML',
+                reply_markup: {
+                  inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: mrktUrl }]]
+                }
+              };
+              let endpoint;
+              if (imageUrl && imageUrl.startsWith('http')) {
+                endpoint = 'sendPhoto';
+                payload.photo = imageUrl;
+                payload.caption = caption;
+              } else {
+                endpoint = 'sendMessage';
+                payload.text = caption;
+              }
+              try {
+                const r = await fetch(`https://api.telegram.org/bot${tgToken}/${endpoint}`, {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify(payload)
+                });
+                const res = await r.json();
+                if (!res.ok) console.log('TG error:', JSON.stringify(res));
+                return res.ok;
+              } catch(e) {
+                console.log('TG exception:', e.message);
+                return false;
+              }
+            }
+
+            // === Поиск в одной коллекции ===
+            async function searchCollection(colName, alert) {
+              try {
+                const sr = await fetch('https://api.getgems.io/graphql', {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({
+                    query: `query S($q:String!){searchCollections(query:$q,limit:1){collection{id name}}}`,
+                    variables: {q: colName}
+                  })
+                });
+                const sd = await sr.json();
+                const colId = sd.data?.searchCollections?.[0]?.collection?.id;
+                if (!colId) return false;
+
+                const ir = await fetch(`https://api.getgems.io/v2/collections/${colId}/items?sort=2&limit=50`);
+                const idata = await ir.json();
+                const items = idata.data || [];
+
+                for (const item of items) {
+                  const price = (item.price || 0) / 1e9;
+                  const min = alert.min_price_ton || 0;
+                  const max = alert.max_price_ton || 999999;
+                  if (price < min * 0.93) continue;
+                  if (price > max * 1.07) break;
+
+                  const traits = item.meta?.attributes || [];
+                  let match = false, tags = [];
+
+                  // Монохром + конкретный фон
+                  if (alert.is_monochrome && alert.target_background) {
+                    const bg = traits.find(t => t.trait_type?.toLowerCase().includes('background'));
+                    if (bg && bg.value?.toLowerCase() === alert.target_background.toLowerCase()) {
+                      match = true; tags.push(`🎨 ${alert.target_background}`);
+                    }
+                  }
+                  // Просто монохром
+                  else if (alert.is_monochrome) {
+                    const bg = traits.find(t => t.trait_type?.toLowerCase().includes('background'));
+                    const body = traits.find(t => t.trait_type?.toLowerCase().includes('body') || t.trait_type?.toLowerCase().includes('model'));
+                    if (bg && body && bg.value?.toLowerCase() === body.value?.toLowerCase()) {
+                      match = true; tags.push(`🎨 Monochrome: ${bg.value}`);
+                    }
+                  }
+
+                  // Красивые номера
+                  if (alert.is_beauty) {
+                    const b = getBeauty(item.dnsItem?.address?.split(':')[1] || item.id);
+                    if (b) { match = true; tags.push(`✨ ${b}`); }
+                  }
+
+                  // Если ничего не выбрано — берём любой в диапазоне
+                  if (!alert.is_monochrome && !alert.is_beauty) {
+                    match = true;
+                    tags.push('💎 Низкая цена');
+                  }
+
+                  if (match) {
+                    const address = item.address || item.dnsItem?.address || '';
+                    const itemId = item.id?.toString() || '';
+                    const imageUrl = item.meta?.image || item.image || '';
+                    const mrktUrl = `https://mrkt.com/gift/${address}`;
+                    const caption = `🔥 <b>НАХОДКА!</b>\n\n🎁 <b>${colName} #${itemId}</b>\n${tags.join(' | ')}\n💰 <b>${price.toFixed(2)} TON</b>`;
+
+                    // Пишем в findings
+                    await supabase.from('findings').insert({
+                      user_id: alert.user_id,
+                      alert_id: alert.id,
+                      collection_name: colName,
+                      item_id: itemId,
+                      item_address: address,
+                      price_ton: price,
+                      background: alert.target_background || null,
+                      beauty_type: tags.find(t => t.startsWith('✨'))?.replace('✨ ', '') || null,
+                      is_monochrome: alert.is_monochrome || false
+                    });
+
+                    // Шлём в Telegram
+                    await sendTelegram(alert.user_id, imageUrl, caption, mrktUrl);
+                    console.log(`✅ Sent: ${colName} #${itemId} → ${alert.user_id}`);
+                    return true;
+                  }
+                }
+                return false;
+              } catch(e) {
+                console.log(`Error in ${colName}:`, e.message);
+                return false;
+              }
+            }
+
+            // === Читаем ВСЕ коллекции из БД (один раз) ===
+            const { data: allCols } = await supabase
+              .from('collections')
+              .select('name')
+              .order('name');
+            const ALL_COLLECTIONS = (allCols || []).map(c => c.name);
+            console.log(`📚 Loaded ${ALL_COLLECTIONS.length} collections from DB`);
+
+            // === Главный цикл ===
+            const { data: alerts, error } = await supabase
+              .from('user_alerts')
+              .select('*')
+              .eq('is_active', true);
+
+            if (error || !alerts?.length) {
+              console.log('No alerts');
+              return;
+            }
             console.log(`Alerts: ${alerts.length}`);
 
-            for(const a of alerts){
-              // Пропускаем "Любой"
-              if(!a.collection_name || a.collection_name === 'Любой' || a.collection_name === 'Any') {
-                console.log(`Skip invalid: ${a.collection_name}`); continue;
-              }
-
+            for (const a of alerts) {
+              // Спам-контроль 1 час
               const last = a.last_notified_at ? new Date(a.last_notified_at) : null;
-              if(last && (Date.now()-last) < 3600000) continue;
-
-              const sr = await fetch('https://api.getgems.io/graphql',{
-                method:'POST', headers:{'Content-Type':'application/json'},
-                body: JSON.stringify({
-                  query:`query S($q:String!){searchCollections(query:$q,limit:1){collection{id name}}}`,
-                  variables:{q: a.collection_name}
-                })
-              });
-              const sd = await sr.json();
-              const colId = sd.data?.searchCollections?.[0]?.collection?.id;
-              if(!colId){ console.log(`Not found: ${a.collection_name}`); continue; }
-
-              const ir = await fetch(`https://api.getgems.io/v2/collections/${colId}/items?sort=2&limit=50`);
-              const idata = await ir.json();
-              const items = idata.data || [];
-
-              let found=null, tags=[];
-
-              for(const item of items){
-                const price = (item.price||0)/1e9;
-                const min = a.min_price_ton||0;
-                const max = a.max_price_ton||999999;
-                if(price < min*0.93) continue;
-                if(price > max*1.07) break;
-
-                const traits = item.meta?.attributes || [];
-                let match=false;
-
-                if(a.is_monochrome && a.target_background){
-                  const bg = traits.find(t=>t.trait_type?.toLowerCase().includes('background'));
-                  if(bg && bg.value?.toLowerCase()===a.target_background.toLowerCase()){
-                    match=true; tags.push(`🎨 ${a.target_background}`);
-                  }
-                } else if(a.is_monochrome){
-                  if(traits.some(t=>t.value?.toLowerCase().includes('monochrome'))){
-                    match=true; tags.push('🎨 Monochrome');
-                  }
-                }
-                if(a.is_beauty){
-                  const b = getBeauty(item.dnsItem?.address?.split(':')[1] || item.id);
-                  if(b){ match=true; tags.push(`✨ ${b}`); }
-                }
-
-                if(match){ found=item; break; }
+              if (last && (Date.now() - last) < 3600000) {
+                console.log(`Skip ${a.collection_name} (cooldown)`);
+                continue;
               }
 
-              if(found){
-                const price = (found.price||0)/1e9;
-                const address = found.address || found.dnsItem?.address || '';
-                const mrktUrl = `https://mrkt.com/gift/${address}`;
-                const imageUrl = found.meta?.image || found.image || '';
-                const itemId = found.id?.toString() || '';
+              let collectionsToSearch = [];
 
-                const caption =
-                  `🔥 <b>НАХОДКА!</b>\n\n` +
-                  `🎁 <b>${a.collection_name} #${itemId}</b>\n` +
-                  `${tags.join(' | ')}\n` +
-                  `💰 <b>${price.toFixed(2)} TON</b>`;
+              if (a.collection_name === '__ALL__') {
+                // Рандомим 40 коллекций за запуск (за 3 запуска покроет все 114)
+                const shuffled = [...ALL_COLLECTIONS].sort(() => Math.random() - 0.5);
+                collectionsToSearch = shuffled.slice(0, 40);
+                console.log(`🌍 Searching 40 random from ${ALL_COLLECTIONS.length} collections`);
+              } else {
+                collectionsToSearch = [a.collection_name];
+                console.log(`🎯 Searching specific: ${a.collection_name}`);
+              }
 
-                await supabase.from('findings').insert({
-                  user_id: a.user_id,
-                  alert_id: a.id,
-                  collection_name: a.collection_name,
-                  item_id: itemId,
-                  item_address: address,
-                  price_ton: price,
-                  background: a.target_background || null,
-                  beauty_type: tags.find(t=>t.startsWith('✨'))?.replace('✨ ','') || null,
-                  is_monochrome: a.is_monochrome || false
-                });
+              let found = false;
+              for (const colName of collectionsToSearch) {
+                if (found) break;
+                found = await searchCollection(colName, a);
+              }
 
-                // Отправляем с картинкой если есть, иначе текстом
-                const tgPayload = {
-                  chat_id: a.user_id,
-                  caption: caption,
-                  parse_mode: 'HTML',
-                  reply_markup: {
-                    inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: mrktUrl }]]
-                  }
-                };
-
-                if(imageUrl && imageUrl.startsWith('http')) {
-                  tgPayload.photo = imageUrl;
-                  await fetch(`https://api.telegram.org/bot${tgToken}/sendPhoto`, {
-                    method:'POST', headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify(tgPayload)
-                  });
-                } else {
-                  tgPayload.text = caption;
-                  delete tgPayload.caption;
-                  await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
-                    method:'POST', headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify(tgPayload)
-                  });
-                }
-
-                await supabase.from('user_alerts').update({last_notified_at: new Date().toISOString()}).eq('id', a.id);
-                console.log(`✅ Sent: ${a.collection_name} #${itemId} → ${a.user_id}`);
+              if (found) {
+                await supabase.from('user_alerts')
+                  .update({ last_notified_at: new Date().toISOString() })
+                  .eq('id', a.id);
+              } else {
+                console.log(`No findings for alert ${a.id}`);
               }
             }
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
