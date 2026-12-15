@@ -17,7 +17,7 @@ jobs:
           node-version: '20'
 
       - name: Install deps
-        run: npm install @supabase/supabase-js
+        run: npm install @supabase/supabase-js ws
 
       - name: Run monitor
         run: node monitor.js
