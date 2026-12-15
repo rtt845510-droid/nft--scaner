@@ -1,3 +1,6 @@
+const { createClient } = require('@supabase/supabase-js');
+const WebSocket = require('ws');
+
 // === Диагностика переменных ===
 const URL = (process.env.SUPABASE_URL || '').trim();
 const KEY = (process.env.SUPABASE_KEY || '').trim();
@@ -15,8 +18,13 @@ if (!URL || !KEY || !TG) {
 
 let supabase;
 try {
-  const { createClient } = require('@supabase/supabase-js');
-  supabase = createClient(URL, KEY);
+  supabase = createClient(URL, KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    realtime: {
+      params: { eventsPerSecond: 0 },
+      transport: WebSocket
+    }
+  });
   console.log('✅ Supabase клиент создан');
 } catch (e) {
   console.error('❌ createClient упал:', e.message);
