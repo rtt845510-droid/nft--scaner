@@ -1,4 +1,4 @@
-name: NFT Monitor (MRKT links + photos)
+name: NFT Monitor MRKT
 
 on:
   schedule:
@@ -23,7 +23,6 @@ jobs:
             const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
             const tgToken = process.env.TG_BOT_TOKEN;
 
-            // === Красивые номера ===
             function getBeauty(id) {
               if (!id) return null;
               const s = id.toString(), n = parseInt(s);
@@ -42,46 +41,19 @@ jobs:
               return null;
             }
 
-            // === Отправка в Telegram с КАРТИНКОЙ + кнопкой на MRKT ===
-            async function sendTelegram(chatId, imageUrl, caption, mrktUrl) {
-              const payload = {
-                chat_id: chatId,
-                caption: caption,
-                parse_mode: 'HTML',
-                reply_markup: {
-                  inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: mrktUrl }]]
-                }
-              };
-              let endpoint, body;
-              if (imageUrl && imageUrl.startsWith('http')) {
-                endpoint = 'sendPhoto';
-                payload.photo = imageUrl;
-              } else {
-                endpoint = 'sendMessage';
-                payload.text = caption;
-              }
-              body = payload;
-
-              const r = await fetch(`https://api.telegram.org/bot${tgToken}/${endpoint}`, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(body)
-              });
-              const res = await r.json();
-              if (!res.ok) console.log('TG error:', JSON.stringify(res));
-              return res.ok;
-            }
-
             const {data: alerts} = await supabase.from('user_alerts').select('*').eq('is_active', true);
             if(!alerts?.length){ console.log('No alerts'); return; }
             console.log(`Alerts: ${alerts.length}`);
 
             for(const a of alerts){
-              // Спам-контроль 1 час
+              // Пропускаем "Любой"
+              if(!a.collection_name || a.collection_name === 'Любой' || a.collection_name === 'Any') {
+                console.log(`Skip invalid: ${a.collection_name}`); continue;
+              }
+
               const last = a.last_notified_at ? new Date(a.last_notified_at) : null;
               if(last && (Date.now()-last) < 3600000) continue;
 
-              // Ищем коллекцию
               const sr = await fetch('https://api.getgems.io/graphql',{
                 method:'POST', headers:{'Content-Type':'application/json'},
                 body: JSON.stringify({
@@ -93,7 +65,6 @@ jobs:
               const colId = sd.data?.searchCollections?.[0]?.collection?.id;
               if(!colId){ console.log(`Not found: ${a.collection_name}`); continue; }
 
-              // Лоты, отсортированные по цене
               const ir = await fetch(`https://api.getgems.io/v2/collections/${colId}/items?sort=2&limit=50`);
               const idata = await ir.json();
               const items = idata.data || [];
@@ -131,9 +102,7 @@ jobs:
               if(found){
                 const price = (found.price||0)/1e9;
                 const address = found.address || found.dnsItem?.address || '';
-                // Ссылка на MRKT (тот же NFT, но страница на mrkt.com)
                 const mrktUrl = `https://mrkt.com/gift/${address}`;
-                // Картинка из метаданных NFT
                 const imageUrl = found.meta?.image || found.image || '';
                 const itemId = found.id?.toString() || '';
 
@@ -143,7 +112,6 @@ jobs:
                   `${tags.join(' | ')}\n` +
                   `💰 <b>${price.toFixed(2)} TON</b>`;
 
-                // 1. Пишем в findings (для вкладки «Лучшее»)
                 await supabase.from('findings').insert({
                   user_id: a.user_id,
                   alert_id: a.id,
@@ -156,14 +124,32 @@ jobs:
                   is_monochrome: a.is_monochrome || false
                 });
 
-                // 2. Шлём в Telegram с картинкой
-                await sendTelegram(a.user_id, imageUrl, caption, mrktUrl);
+                // Отправляем с картинкой если есть, иначе текстом
+                const tgPayload = {
+                  chat_id: a.user_id,
+                  caption: caption,
+                  parse_mode: 'HTML',
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: mrktUrl }]]
+                  }
+                };
 
-                // 3. Отмечаем
-                await supabase.from('user_alerts')
-                  .update({last_notified_at: new Date().toISOString()})
-                  .eq('id', a.id);
+                if(imageUrl && imageUrl.startsWith('http')) {
+                  tgPayload.photo = imageUrl;
+                  await fetch(`https://api.telegram.org/bot${tgToken}/sendPhoto`, {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body: JSON.stringify(tgPayload)
+                  });
+                } else {
+                  tgPayload.text = caption;
+                  delete tgPayload.caption;
+                  await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body: JSON.stringify(tgPayload)
+                  });
+                }
 
+                await supabase.from('user_alerts').update({last_notified_at: new Date().toISOString()}).eq('id', a.id);
                 console.log(`✅ Sent: ${a.collection_name} #${itemId} → ${a.user_id}`);
               }
             }
