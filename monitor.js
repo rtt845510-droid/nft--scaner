@@ -1,3 +1,10 @@
+if (!process.env.SUPABASE_URL || !process.env.SUPABASE_KEY || !process.env.TG_BOT_TOKEN) {
+  console.error('❌ Пустые переменные!');
+  console.error('SUPABASE_URL:', process.env.SUPABASE_URL ? 'OK' : 'ПУСТО');
+  console.error('SUPABASE_KEY:', process.env.SUPABASE_KEY ? 'OK' : 'ПУСТО');
+  console.error('TG_BOT_TOKEN:', process.env.TG_BOT_TOKEN ? 'OK' : 'ПУСТО');
+  process.exit(1);
+}
 const { createClient } = require('@supabase/supabase-js');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
