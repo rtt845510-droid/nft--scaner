@@ -1,200 +1,199 @@
-import os
-import json
-import time
-import requests
-from supabase import create_client
+const { createClient } = require('@supabase/supabase-js');
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_KEY"]
-TG_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_KEY;
+const TG_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const MRKT_BASE = process.env.MRKT_BASE || 'https://api.tgmrkt.io/api/v1';
 
-MRKT_BASE = os.environ.get("MRKT_BASE", "https://api.tgmrkt.io/api/v1")
-HEADERS = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json",
-    "Origin": "https://tgmrkt.io",
-    "Referer": "https://tgmrkt.io/",
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const HEADERS = {
+  'User-Agent': 'Mozilla/5.0',
+  'Accept': 'application/json',
+  'Origin': 'https://tgmrkt.io',
+  'Referer': 'https://tgmrkt.io/'
+};
+
+function getBeauty(number) {
+  if (number === null || number === undefined || isNaN(number)) return null;
+  const n = Number(number);
+  const s = String(n);
+  if (n <= 100) return 'Elite';
+  if (/^(.)\1+$/.test(s)) return 'Repdigit';
+  if (s === s.split('').reverse().join('')) return 'Palindrome';
+  if (n <= 1000) return 'Special';
+  if (n % 1000 === 0 || n % 100 === 0) return 'Round';
+  return null;
 }
 
-supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+async function sendTelegramPhoto(chatId, photoUrl, caption, buyUrl) {
+  const res = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/sendPhoto`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      photo: photoUrl,
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]]
+      }
+    })
+  });
+  if (!res.ok) console.log(`TG photo error ${chatId}:`, await res.text());
+}
 
+async function sendTelegramText(chatId, text, buyUrl) {
+  const res = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]]
+      }
+    })
+  });
+  if (!res.ok) console.log(`TG text error ${chatId}:`, await res.text());
+}
 
-def get_beauty(number: int):
-    if number is None:
-        return None
-    s = str(number)
-    if number <= 100:
-        return "Elite"
-    if len(set(s)) == 1:
-        return "Repdigit"
-    if s == s[::-1]:
-        return "Palindrome"
-    if number <= 1000:
-        return "Special"
-    if number % 1000 == 0 or number % 100 == 0:
-        return "Round"
-    return None
+async function fetchMrkt(alert) {
+  const collection = alert.collection_name;
+  const bg = alert.target_background;
+  const minPrice = Number(alert.min_price_ton || 0);
+  const maxPrice = Number(alert.max_price_ton || 999999);
 
+  const params = new URLSearchParams({
+    count: '50',
+    ordering: 'Price',
+    lowToHigh: 'true'
+  });
 
-def send_telegram_photo(chat_id, photo_url, caption, buy_url):
-    url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendPhoto"
-    payload = {
-        "chat_id": chat_id,
-        "photo": photo_url,
-        "caption": caption,
-        "parse_mode": "HTML",
-        "reply_markup": json.dumps({
-            "inline_keyboard": [[{"text": "🛒 Купить на MRKT", "url": buy_url}]]
-        }),
+  if (collection && collection !== '__ALL__') params.set('collectionNames', collection);
+  if (bg) params.set('backdropNames', bg);
+  if (minPrice > 0) params.set('minPrice', String(minPrice));
+  if (maxPrice < 999999) params.set('maxPrice', String(maxPrice));
+
+  const url = `${MRKT_BASE}/gifts/saling?${params.toString()}`;
+  const res = await fetch(url, { headers: HEADERS });
+  if (!res.ok) throw new Error(`MRKT ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  return data.items || (data.data && data.data.items) || [];
+}
+
+async function main() {
+  const { data: alerts, error } = await supabase
+    .from('user_alerts')
+    .select('*')
+    .eq('is_active', true);
+
+  if (error) {
+    console.error('Supabase error:', error.message);
+    return;
+  }
+  if (!alerts || alerts.length === 0) {
+    console.log('Нет активных запросов');
+    return;
+  }
+
+  console.log('Активных алертов:', alerts.length);
+
+  for (const alert of alerts) {
+    const ownerId = alert.user_id; // каждый получает только своё
+    const isBeauty = Boolean(alert.is_beauty);
+    const isMono = Boolean(alert.is_monochrome);
+    const minPrice = Number(alert.min_price_ton || 0);
+    const maxPrice = Number(alert.max_price_ton || 999999);
+
+    let items = [];
+    try {
+      items = await fetchMrkt(alert);
+    } catch (e) {
+      console.log(`[${ownerId}] MRKT error:`, e.message);
+      continue;
     }
-    r = requests.post(url, data=payload, timeout=30)
-    if r.status_code != 200:
-        print(f"TG sendPhoto error for {chat_id}: {r.text}")
 
+    console.log(`[${ownerId}] лотов получено: ${items.length}`);
 
-def send_telegram_text(chat_id, text, buy_url):
-    url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "HTML",
-        "reply_markup": json.dumps({
-            "inline_keyboard": [[{"text": "🛒 Купить на MRKT", "url": buy_url}]]
-        }),
+    for (const gift of items) {
+      const itemId = String(gift.id || gift.nftId || gift.address || '');
+      if (!itemId) continue;
+
+      const price = Number(gift.salePrice || gift.price || gift.sale_price_ton || 0);
+      if (!price || price < minPrice || price > maxPrice) continue;
+
+      const name = gift.name || gift.title || itemId;
+      const collectionName =
+        gift.collectionName ||
+        gift.collection ||
+        (alert.collection_name !== '__ALL__' ? alert.collection_name : 'Any');
+
+      const backdrop = gift.backdropName || gift.backdrop || gift.background || null;
+
+      let number = gift.number;
+      if (number === undefined || number === null) {
+        if (String(name).includes('#')) {
+          number = parseInt(String(name).split('#').pop(), 10);
+        } else {
+          number = 0;
+        }
+      }
+
+      const beautyType = isBeauty ? getBeauty(number) : null;
+      if (isBeauty && !beautyType) continue;
+
+      // защита от дублей
+      const { data: exists } = await supabase
+        .from('findings')
+        .select('id')
+        .eq('user_id', ownerId)
+        .eq('item_id', itemId);
+
+      if (exists && exists.length > 0) continue;
+
+      const imageUrl = gift.imageUrl || gift.iconUrl || gift.image || '';
+      const itemUrl = gift.url || `https://t.me/mrkt/app?startapp=gift_${itemId}`;
+
+      const row = {
+        user_id: ownerId,
+        collection_name: collectionName,
+        item_id: itemId,
+        price_ton: price,
+        background: backdrop,
+        is_monochrome: isMono,
+        beauty_type: beautyType,
+        item_address: itemUrl,
+        image_url: imageUrl,
+        item_url: itemUrl
+      };
+
+      const { error: insError } = await supabase.from('findings').insert(row);
+      if (insError) {
+        console.log('Insert findings error:', insError.message);
+        continue;
+      }
+
+      const caption =
+        `🎁 <b>${name}</b>\n` +
+        `Коллекция: ${collectionName}\n` +
+        `Цена: <b>${price.toFixed(2)} TON</b>\n` +
+        `Фон: ${backdrop || '—'}` +
+        (beautyType ? `\nТег: ${beautyType}` : '');
+
+      if (imageUrl) {
+        await sendTelegramPhoto(ownerId, imageUrl, caption, itemUrl);
+      } else {
+        await sendTelegramText(ownerId, caption, itemUrl);
+      }
     }
-    r = requests.post(url, data=payload, timeout=30)
-    if r.status_code != 200:
-        print(f"TG sendMessage error for {chat_id}: {r.text}")
 
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
 
-def fetch_mrkt(alert):
-    collection = alert.get("collection_name")
-    bg = alert.get("target_background")
-    min_price = float(alert.get("min_price_ton") or 0)
-    max_price = float(alert.get("max_price_ton") or 999999)
-
-    params = {
-        "count": 50,
-        "ordering": "Price",
-        "lowToHigh": "true",
-    }
-    if collection and collection != "__ALL__":
-        params["collectionNames"] = collection
-    if bg:
-        params["backdropNames"] = bg
-    if min_price > 0:
-        params["minPrice"] = min_price
-    if max_price < 999999:
-        params["maxPrice"] = max_price
-
-    url = f"{MRKT_BASE}/gifts/saling"
-    r = requests.get(url, params=params, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    data = r.json()
-    return data.get("items") or (data.get("data") or {}).get("items") or []
-
-
-def main():
-    alerts = supabase.table("user_alerts").select("*").eq("is_active", True).execute().data
-    if not alerts:
-        print("Нет активных запросов")
-        return
-
-    print(f"Активных алертов: {len(alerts)}")
-
-    for alert in alerts:
-        # ВАЖНО: user_id берём ИЗ САМОГО АЛЕРТА — каждый получит только своё
-        owner_id = alert["user_id"]
-        is_beauty = bool(alert.get("is_beauty"))
-        is_mono = bool(alert.get("is_monochrome"))
-        min_price = float(alert.get("min_price_ton") or 0)
-        max_price = float(alert.get("max_price_ton") or 999999)
-
-        try:
-            items = fetch_mrkt(alert)
-        except Exception as e:
-            print(f"[{owner_id}] MRKT error: {e}")
-            continue
-
-        print(f"[{owner_id}] лотов получено: {len(items)}")
-
-        for gift in items:
-            item_id = str(gift.get("id") or gift.get("nftId") or gift.get("address") or "")
-            if not item_id:
-                continue
-
-            price = float(
-                gift.get("salePrice")
-                or gift.get("price")
-                or gift.get("sale_price_ton")
-                or 0
-            )
-            if price <= 0 or price < min_price or price > max_price:
-                continue
-
-            name = gift.get("name") or gift.get("title") or item_id
-            collection_name = (
-                gift.get("collectionName")
-                or gift.get("collection")
-                or (alert["collection_name"] if alert["collection_name"] != "__ALL__" else "Any")
-            )
-            backdrop = gift.get("backdropName") or gift.get("backdrop") or gift.get("background")
-
-            number = gift.get("number")
-            if number is None and "#" in str(name):
-                try:
-                    number = int(str(name).split("#")[-1])
-                except Exception:
-                    number = 0
-
-            beauty_type = get_beauty(int(number or 0)) if is_beauty else None
-            if is_beauty and not beauty_type:
-                continue
-
-            # защита от дублей: если уже отправляли этот лот этому юзеру — пропускаем
-            exists = (
-                supabase.table("findings")
-                .select("id")
-                .eq("user_id", owner_id)
-                .eq("item_id", item_id)
-                .execute()
-                .data
-            )
-            if exists:
-                continue
-
-            image_url = gift.get("imageUrl") or gift.get("iconUrl") or gift.get("image") or ""
-            item_url = gift.get("url") or f"https://t.me/mrkt/app?startapp=gift_{item_id}"
-
-            row = {
-                "user_id": owner_id,
-                "collection_name": collection_name,
-                "item_id": item_id,
-                "price_ton": price,
-                "background": backdrop,
-                "is_monochrome": is_mono,
-                "beauty_type": beauty_type,
-                "item_address": item_url,
-                "image_url": image_url,
-                "item_url": item_url,
-            }
-            supabase.table("findings").insert(row).execute()
-
-            caption = (
-                f"🎁 <b>{name}</b>\n"
-                f"Коллекция: {collection_name}\n"
-                f"Цена: <b>{price:.2f} TON</b>\n"
-                f"Фон: {backdrop or '—'}"
-                + (f"\nТег: {beauty_type}" if beauty_type else "")
-            )
-
-            if image_url:
-                send_telegram_photo(owner_id, image_url, caption, item_url)
-            else:
-                send_telegram_text(owner_id, caption, item_url)
-
-        time.sleep(1)
-
-
-if __name__ == "__main__":
-    main()
+main().catch(e => {
+  console.error('Fatal:', e);
+  process.exit(1);
+});
