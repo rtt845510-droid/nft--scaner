@@ -49,7 +49,7 @@ async function sendTelegramText(chatId, text, buyUrl) {
       chat_id: chatId,
       text,
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]] }
+      reply_markup: buyUrl ? { inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]] } : undefined
     })
   });
   if (!res.ok) console.log(`TG text error ${chatId}:`, await res.text());
@@ -87,86 +87,92 @@ async function main() {
     const isMono = Boolean(alert.is_monochrome);
     const minPrice = Number(alert.min_price_ton || 0);
     const maxPrice = Number(alert.max_price_ton || 999999);
+    const isOnce = Boolean(alert.is_once);
 
     let items = [];
+    let apiError = null;
     try { items = await fetchMrkt(alert); }
-    catch (e) { console.log(`[${ownerId}] MRKT error:`, e.message); continue; }
-
-    console.log(`[${ownerId}] лотов получено: ${items.length}`);
-
-    if (items.length === 0) {
-      console.log(`[${ownerId}] Подарок не найден по запросу ${alert.collection_name || '__ALL__'}`);
-      continue;
-    }
+    catch (e) { apiError = e.message; console.log(`[${ownerId}] MRKT error:`, e.message); }
 
     let foundCount = 0;
 
-    for (const gift of items) {
-      const itemId = String(gift.id || gift.nftId || gift.address || '');
-      if (!itemId) continue;
+    if (!apiError && items.length > 0) {
+      console.log(`[${ownerId}] лотов получено: ${items.length}`);
 
-      const price = Number(gift.salePrice || gift.price || gift.sale_price_ton || 0);
-      if (!price || price < minPrice || price > maxPrice) continue;
+      for (const gift of items) {
+        const itemId = String(gift.id || gift.nftId || gift.address || '');
+        if (!itemId) continue;
 
-      const name = gift.name || gift.title || itemId;
-      const collectionName = gift.collectionName || gift.collection || (alert.collection_name !== '__ALL__' ? alert.collection_name : 'Any');
-      const backdrop = gift.backdropName || gift.backdrop || gift.background || null;
+        const price = Number(gift.salePrice || gift.price || gift.sale_price_ton || 0);
+        if (!price || price < minPrice || price > maxPrice) continue;
 
-      let number = gift.number;
-      if (number === undefined || number === null) {
-        number = String(name).includes('#') ? parseInt(String(name).split('#').pop(), 10) : 0;
+        const name = gift.name || gift.title || itemId;
+        const collectionName = gift.collectionName || gift.collection || (alert.collection_name !== '__ALL__' ? alert.collection_name : 'Any');
+        const backdrop = gift.backdropName || gift.backdrop || gift.background || null;
+
+        let number = gift.number;
+        if (number === undefined || number === null) {
+          number = String(name).includes('#') ? parseInt(String(name).split('#').pop(), 10) : 0;
+        }
+
+        const beautyType = isBeauty ? getBeauty(number) : null;
+        if (isBeauty && !beautyType) continue;
+
+        if (isMono && alert.target_background) {
+          if (!backdrop || backdrop.toLowerCase() !== alert.target_background.toLowerCase()) continue;
+        }
+
+        const { data: exists } = await supabase
+          .from('findings')
+          .select('id')
+          .eq('user_id', ownerId)
+          .eq('item_id', itemId);
+
+        if (exists && exists.length > 0) continue;
+
+        const imageUrl = gift.imageUrl || gift.iconUrl || gift.image || '';
+        const itemUrl = gift.url || `https://t.me/mrkt/app?startapp=gift_${itemId}`;
+
+        const row = {
+          user_id: ownerId,
+          collection_name: collectionName,
+          item_id: itemId,
+          price_ton: price,
+          background: backdrop,
+          is_monochrome: isMono,
+          beauty_type: beautyType,
+          item_address: itemUrl,
+          image_url: imageUrl,
+          item_url: itemUrl
+        };
+
+        const { error: insError } = await supabase.from('findings').insert(row);
+        if (insError) { console.log('Insert findings error:', insError.message); continue; }
+
+        foundCount++;
+
+        const caption =
+          `🎁 <b>${name}</b>\n` +
+          `Коллекция: ${collectionName}\n` +
+          `Цена: <b>${price.toFixed(2)} TON</b>\n` +
+          `Фон: ${backdrop || '—'}` +
+          (beautyType ? `\nТег: ${beautyType}` : '');
+
+        if (imageUrl) await sendTelegramPhoto(ownerId, imageUrl, caption, itemUrl);
+        else await sendTelegramText(ownerId, caption, itemUrl);
       }
-
-      const beautyType = isBeauty ? getBeauty(number) : null;
-      if (isBeauty && !beautyType) continue;
-
-      if (isMono && alert.target_background) {
-        if (!backdrop || backdrop.toLowerCase() !== alert.target_background.toLowerCase()) continue;
-      }
-
-      const { data: exists } = await supabase
-        .from('findings')
-        .select('id')
-        .eq('user_id', ownerId)
-        .eq('item_id', itemId);
-
-      if (exists && exists.length > 0) continue;
-
-      const imageUrl = gift.imageUrl || gift.iconUrl || gift.image || '';
-      // Ссылка строго на MRKT
-      const itemUrl = gift.url || `https://t.me/mrkt/app?startapp=gift_${itemId}`;
-
-      const row = {
-        user_id: ownerId,
-        collection_name: collectionName,
-        item_id: itemId,
-        price_ton: price,
-        background: backdrop,
-        is_monochrome: isMono,
-        beauty_type: beautyType,
-        item_address: itemUrl,
-        image_url: imageUrl,
-        item_url: itemUrl
-      };
-
-      const { error: insError } = await supabase.from('findings').insert(row);
-      if (insError) { console.log('Insert findings error:', insError.message); continue; }
-
-      foundCount++;
-
-      const caption =
-        `🎁 <b>${name}</b>\n` +
-        `Коллекция: ${collectionName}\n` +
-        `Цена: <b>${price.toFixed(2)} TON</b>\n` +
-        `Фон: ${backdrop || '—'}` +
-        (beautyType ? `\nТег: ${beautyType}` : '');
-
-      if (imageUrl) await sendTelegramPhoto(ownerId, imageUrl, caption, itemUrl);
-      else await sendTelegramText(ownerId, caption, itemUrl);
     }
 
     if (foundCount === 0) {
-      console.log(`[${ownerId}] Подарок не найден (нет лотов, подходящих под фильтры)`);
+      console.log(`[${ownerId}] Подарок не найден`);
+      if (isOnce) {
+        await sendTelegramText(ownerId, `🔎 Подарок не найден по вашему запросу (${alert.collection_name || 'любой подарок'}).`, null);
+      }
+    }
+
+    // Одноразовый запрос ("Найти сейчас") после проверки выключаем
+    if (isOnce) {
+      await supabase.from('user_alerts').update({ is_active: false }).eq('id', alert.id);
     }
 
     await new Promise(r => setTimeout(r, 1000));
