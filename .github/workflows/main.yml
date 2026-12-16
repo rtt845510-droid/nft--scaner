@@ -2,7 +2,6 @@ name: MRKT Monitor
 
 on:
   schedule:
-    # каждые 5 минут (GitHub может задерживать запуск на 5–15 минут)
     - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
@@ -13,13 +12,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
-          python-version: '3.11'
+          node-version: '20'
 
       - name: Install deps
-        run: pip install supabase requests
+        run: npm install @supabase/supabase-js
 
       - name: Run monitor
         env:
@@ -27,4 +26,4 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           MRKT_BASE: ${{ secrets.MRKT_BASE }}
-        run: python monitor.py
+        run: node monitor.js
