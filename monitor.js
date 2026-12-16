@@ -35,9 +35,7 @@ async function sendTelegramPhoto(chatId, photoUrl, caption, buyUrl) {
       photo: photoUrl,
       caption,
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]]
-      }
+      reply_markup: { inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]] }
     })
   });
   if (!res.ok) console.log(`TG photo error ${chatId}:`, await res.text());
@@ -51,9 +49,7 @@ async function sendTelegramText(chatId, text, buyUrl) {
       chat_id: chatId,
       text,
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]]
-      }
+      reply_markup: { inline_keyboard: [[{ text: '🛒 Купить на MRKT', url: buyUrl }]] }
     })
   });
   if (!res.ok) console.log(`TG text error ${chatId}:`, await res.text());
@@ -65,12 +61,7 @@ async function fetchMrkt(alert) {
   const minPrice = Number(alert.min_price_ton || 0);
   const maxPrice = Number(alert.max_price_ton || 999999);
 
-  const params = new URLSearchParams({
-    count: '50',
-    ordering: 'Price',
-    lowToHigh: 'true'
-  });
-
+  const params = new URLSearchParams({ count: '50', ordering: 'Price', lowToHigh: 'true' });
   if (collection && collection !== '__ALL__') params.set('collectionNames', collection);
   if (bg) params.set('backdropNames', bg);
   if (minPrice > 0) params.set('minPrice', String(minPrice));
@@ -84,36 +75,22 @@ async function fetchMrkt(alert) {
 }
 
 async function main() {
-  const { data: alerts, error } = await supabase
-    .from('user_alerts')
-    .select('*')
-    .eq('is_active', true);
-
-  if (error) {
-    console.error('Supabase error:', error.message);
-    return;
-  }
-  if (!alerts || alerts.length === 0) {
-    console.log('Нет активных запросов');
-    return;
-  }
+  const { data: alerts, error } = await supabase.from('user_alerts').select('*').eq('is_active', true);
+  if (error) { console.error('Supabase error:', error.message); return; }
+  if (!alerts || alerts.length === 0) { console.log('Нет активных запросов'); return; }
 
   console.log('Активных алертов:', alerts.length);
 
   for (const alert of alerts) {
-    const ownerId = alert.user_id; // каждый получает только своё
+    const ownerId = alert.user_id;
     const isBeauty = Boolean(alert.is_beauty);
     const isMono = Boolean(alert.is_monochrome);
     const minPrice = Number(alert.min_price_ton || 0);
     const maxPrice = Number(alert.max_price_ton || 999999);
 
     let items = [];
-    try {
-      items = await fetchMrkt(alert);
-    } catch (e) {
-      console.log(`[${ownerId}] MRKT error:`, e.message);
-      continue;
-    }
+    try { items = await fetchMrkt(alert); }
+    catch (e) { console.log(`[${ownerId}] MRKT error:`, e.message); continue; }
 
     console.log(`[${ownerId}] лотов получено: ${items.length}`);
 
@@ -125,32 +102,18 @@ async function main() {
       if (!price || price < minPrice || price > maxPrice) continue;
 
       const name = gift.name || gift.title || itemId;
-      const collectionName =
-        gift.collectionName ||
-        gift.collection ||
-        (alert.collection_name !== '__ALL__' ? alert.collection_name : 'Any');
-
+      const collectionName = gift.collectionName || gift.collection || (alert.collection_name !== '__ALL__' ? alert.collection_name : 'Any');
       const backdrop = gift.backdropName || gift.backdrop || gift.background || null;
 
       let number = gift.number;
       if (number === undefined || number === null) {
-        if (String(name).includes('#')) {
-          number = parseInt(String(name).split('#').pop(), 10);
-        } else {
-          number = 0;
-        }
+        number = String(name).includes('#') ? parseInt(String(name).split('#').pop(), 10) : 0;
       }
 
       const beautyType = isBeauty ? getBeauty(number) : null;
       if (isBeauty && !beautyType) continue;
 
-      // защита от дублей
-      const { data: exists } = await supabase
-        .from('findings')
-        .select('id')
-        .eq('user_id', ownerId)
-        .eq('item_id', itemId);
-
+      const { data: exists } = await supabase.from('findings').select('id').eq('user_id', ownerId).eq('item_id', itemId);
       if (exists && exists.length > 0) continue;
 
       const imageUrl = gift.imageUrl || gift.iconUrl || gift.image || '';
@@ -170,30 +133,16 @@ async function main() {
       };
 
       const { error: insError } = await supabase.from('findings').insert(row);
-      if (insError) {
-        console.log('Insert findings error:', insError.message);
-        continue;
-      }
+      if (insError) { console.log('Insert findings error:', insError.message); continue; }
 
-      const caption =
-        `🎁 <b>${name}</b>\n` +
-        `Коллекция: ${collectionName}\n` +
-        `Цена: <b>${price.toFixed(2)} TON</b>\n` +
-        `Фон: ${backdrop || '—'}` +
-        (beautyType ? `\nТег: ${beautyType}` : '');
+      const caption = `🎁 <b>${name}</b>\nКоллекция: ${collectionName}\nЦена: <b>${price.toFixed(2)} TON</b>\nФон: ${backdrop || '—'}` + (beautyType ? `\nТег: ${beautyType}` : '');
 
-      if (imageUrl) {
-        await sendTelegramPhoto(ownerId, imageUrl, caption, itemUrl);
-      } else {
-        await sendTelegramText(ownerId, caption, itemUrl);
-      }
+      if (imageUrl) await sendTelegramPhoto(ownerId, imageUrl, caption, itemUrl);
+      else await sendTelegramText(ownerId, caption, itemUrl);
     }
 
     await new Promise(r => setTimeout(r, 1000));
   }
 }
 
-main().catch(e => {
-  console.error('Fatal:', e);
-  process.exit(1);
-});
+main().catch(e => { console.error('Fatal:', e); process.exit(1); });
