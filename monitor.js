@@ -163,14 +163,35 @@ async function main() {
       }
     }
 
-    if (foundCount === 0) {
-      console.log(`[${ownerId}] Подарок не найден`);
-      if (isOnce) {
-        await sendTelegramText(ownerId, `🔎 Подарок не найден по вашему запросу (${alert.collection_name || 'любой подарок'}).`, null);
-      }
+    // Если одноразовый запрос ничего не нашёл — пишем NOT_FOUND в findings
+    if (isOnce && foundCount === 0) {
+      console.log(`[${ownerId}] Подарок не найден (is_once)`);
+      await supabase.from('findings').delete().eq('user_id', ownerId).eq('item_id', 'NOT_FOUND');
+      await supabase.from('findings').insert({
+        user_id: ownerId,
+        collection_name: alert.collection_name || '__ALL__',
+        item_id: 'NOT_FOUND',
+        price_ton: 0,
+        background: alert.target_background || null,
+        is_monochrome: isMono,
+        beauty_type: 'NOT_FOUND',
+        item_address: null,
+        image_url: '',
+        item_url: null
+      });
+      await sendTelegramText(
+        ownerId,
+        `🔎 <b>Подарок не найден</b>\nПо запросу: ${alert.collection_name === '__ALL__' ? 'любой подарок' : alert.collection_name}\nБот проверил MRKT — подходящих лотов нет.`,
+        null
+      );
     }
 
-    // Одноразовый запрос ("Найти сейчас") после проверки выключаем
+    // Если нашёл и это одноразовый — убираем старую запись NOT_FOUND
+    if (isOnce && foundCount > 0) {
+      await supabase.from('findings').delete().eq('user_id', ownerId).eq('item_id', 'NOT_FOUND');
+    }
+
+    // Одноразовый запрос отключаем после обработки
     if (isOnce) {
       await supabase.from('user_alerts').update({ is_active: false }).eq('id', alert.id);
     }
