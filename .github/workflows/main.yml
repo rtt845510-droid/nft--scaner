@@ -1,27 +1,30 @@
-name: NFT Monitor MRKT
+name: MRKT Monitor
 
 on:
   schedule:
+    # каждые 5 минут (GitHub может задерживать запуск на 5–15 минут)
     - cron: '*/5 * * * *'
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 jobs:
-  monitor:
+  run-monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          node-version: '20'
+          python-version: '3.11'
 
       - name: Install deps
-        run: npm install @supabase/supabase-js ws
+        run: pip install supabase requests
 
       - name: Run monitor
-        run: node monitor.js
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          MRKT_BASE: ${{ secrets.MRKT_BASE }}
+        run: python monitor.py
