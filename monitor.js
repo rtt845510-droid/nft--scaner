@@ -3,7 +3,7 @@ const { createClient } = require('@supabase/supabase-js');
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_KEY || '';
 const TG_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-const MRKT_TOKEN = process.env.MRKT_TOKEN || '';
+const MRKT_TOKEN_ENV = process.env.MRKT_TOKEN || '';
 const MRKT_BASE = (process.env.MRKT_BASE || 'https://api.tgmrkt.io/api/v1').replace(/\/+$/, '');
 
 console.log('=== START MONITOR ===');
@@ -11,7 +11,7 @@ const urlProjectRef = SUPABASE_URL ? SUPABASE_URL.replace(/^https?:\/\//, '').sp
 console.log('SUPABASE_URL project ref:', urlProjectRef);
 console.log('SUPABASE_KEY set:', Boolean(SUPABASE_KEY), '| length:', SUPABASE_KEY.length);
 console.log('TELEGRAM_BOT_TOKEN set:', Boolean(TG_BOT_TOKEN), '| length:', TG_BOT_TOKEN.length);
-console.log('MRKT_TOKEN set:', Boolean(MRKT_TOKEN), '| length:', MRKT_TOKEN.length);
+console.log('MRKT_TOKEN (env) set:', Boolean(MRKT_TOKEN_ENV), '| length:', MRKT_TOKEN_ENV.length);
 console.log('MRKT_BASE:', MRKT_BASE);
 
 if (!SUPABASE_URL || !SUPABASE_KEY || !TG_BOT_TOKEN) {
@@ -23,16 +23,40 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false }
 });
 
-function getHeaders() {
-  const headers = {
+let cachedMrktToken = MRKT_TOKEN_ENV || null;
+
+async function getMrktToken() {
+  if (cachedMrktToken) return cachedMrktToken;
+
+  try {
+    const { data, error } = await supabase
+      .from('mrkt_tokens')
+      .select('token')
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (!error && data && data.length > 0) {
+      cachedMrktToken = data[0].token;
+      console.log('MRKT token loaded from Supabase (length):', cachedMrktToken.length);
+      return cachedMrktToken;
+    }
+    if (error) console.log('mrkt_tokens read error:', error.message);
+  } catch (e) {
+    console.log('mrkt_tokens read exception:', e.message);
+  }
+
+  return null;
+}
+
+function getHeaders(token) {
+  return {
     'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36',
-    'Accept': 'application/json',
-    'Origin': 'https://tgmrkt.io',
-    'Referer': 'https://tgmrkt.io/',
-    'Content-Type': 'application/json'
+    'Accept': 'application/json, text/plain, */*',
+    'Origin': 'https://cdn.tgmrkt.io',
+    'Referer': 'https://cdn.tgmrkt.io/',
+    'Content-Type': 'application/json',
+    ...(token ? { 'Authorization': token } : {})
   };
-  if (MRKT_TOKEN) headers['Authorization'] = MRKT_TOKEN;
-  return headers;
 }
 
 function getBeauty(number) {
@@ -91,23 +115,32 @@ async function sendTelegramText(chatId, text, buyUrl) {
 }
 
 async function fetchMrkt(alert) {
+  const token = await getMrktToken();
+  if (!token) {
+    throw new Error('MRKT token is missing: set MRKT_TOKEN secret or insert token into Supabase table mrkt_tokens');
+  }
+
   const collection = alert.collection_name;
   const bg = alert.target_background;
   const minPrice = Number(alert.min_price_ton || 0);
   const maxPrice = Number(alert.max_price_ton || 999999);
 
   const payload = {
-    count: 50,
+    count: 20,
     ordering: 'Price',
-    lowToHigh: true
+    lowToHigh: true,
+    collectionNames: (collection && collection !== '__ALL__' && collection !== 'Любой') ? [collection] : [],
+    backdropNames: bg ? [bg] : [],
+    modelNames: [],
+    symbolNames: [],
+    minPrice: minPrice > 0 ? minPrice : null,
+    maxPrice: maxPrice < 999999 ? maxPrice : null,
+    mintable: null,
+    number: null,
+    cursor: '',
+    query: null,
+    promotedFirst: false
   };
-
-  if (collection && collection !== '__ALL__' && collection !== 'Любой') {
-    payload.collectionNames = [collection];
-  }
-  if (bg) payload.backdropNames = [bg];
-  if (minPrice > 0) payload.minPrice = minPrice;
-  if (maxPrice < 999999) payload.maxPrice = maxPrice;
 
   const url = `${MRKT_BASE}/gifts/saling`;
   console.log('MRKT URL:', url);
@@ -115,7 +148,7 @@ async function fetchMrkt(alert) {
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: getHeaders(),
+    headers: getHeaders(token),
     body: JSON.stringify(payload)
   });
 
