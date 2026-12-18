@@ -34,14 +34,14 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
 });
 
 let cachedMrktToken = MRKT_TOKEN_ENV || null;
-let cachedInitData = null;
-let cachedTokenRowId = null;
 
 function isJwtLike(str) {
   return typeof str === 'string' && str.startsWith('eyJ') && str.length > 80;
 }
 
-async function loadLatestTokenRow() {
+async function getMrktToken(forceRefresh = false) {
+  if (cachedMrktToken && !forceRefresh) return cachedMrktToken;
+
   try {
     const { data, error } = await supabase
       .from('mrkt_tokens')
@@ -51,94 +51,22 @@ async function loadLatestTokenRow() {
 
     if (error) {
       console.log('mrkt_tokens read error:', error.message);
-      return null;
-    }
-    if (!data || data.length === 0) {
+    } else if (data && data.length > 0 && data[0].token) {
+      const saved = data[0].token;
+
+      if (isJwtLike(saved)) {
+        cachedMrktToken = saved;
+        console.log('MRKT token loaded from Supabase (JWT, length):', cachedMrktToken.length);
+        return cachedMrktToken;
+      }
+
+      console.log('mrkt_tokens value is NOT a JWT (looks like initData), length:', saved.length);
+      console.log('Откройте Mini App в Telegram — он должен сам записать JWT-токен в mrkt_tokens');
+    } else {
       console.log('mrkt_tokens: таблица пуста');
-      return null;
     }
-    return data[0];
   } catch (e) {
     console.log('mrkt_tokens read exception:', e.message);
-    return null;
-  }
-}
-
-async function exchangeInitDataForMrktToken(initData) {
-  try {
-    const res = await fetch(`${MRKT_BASE}/auth`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36',
-        'Origin': 'https://cdn.tgmrkt.io',
-        'Referer': 'https://cdn.tgmrkt.io/'
-      },
-      body: JSON.stringify({ data: initData })
-    });
-
-    const text = await res.text();
-    console.log('MRKT auth status:', res.status);
-    console.log('MRKT auth response preview:', text.slice(0, 500));
-
-    if (!res.ok) return null;
-
-    let j;
-    try {
-      j = JSON.parse(text);
-    } catch (e) {
-      console.log('MRKT auth invalid JSON');
-      return null;
-    }
-
-    const token =
-      j.token ||
-      j.accessToken ||
-      j.access_token ||
-      (j.data && (j.data.token || j.data.accessToken)) ||
-      null;
-
-    if (!token) {
-      console.log('MRKT auth: токен не найден в ответе');
-      return null;
-    }
-    return token;
-  } catch (e) {
-    console.log('MRKT auth exception:', e.message);
-    return null;
-  }
-}
-
-async function getMrktToken(forceRefresh = false) {
-  if (cachedMrktToken && !forceRefresh) return cachedMrktToken;
-
-  const row = await loadLatestTokenRow();
-  if (row && row.token) {
-    cachedTokenRowId = row.id;
-
-    if (isJwtLike(row.token)) {
-      cachedMrktToken = row.token;
-      console.log('MRKT token loaded from Supabase (JWT, length):', cachedMrktToken.length);
-      return cachedMrktToken;
-    }
-
-    cachedInitData = row.token;
-    console.log('initData loaded from Supabase (length):', cachedInitData.length);
-    console.log('Exchanging initData for MRKT token...');
-
-    const token = await exchangeInitDataForMrktToken(cachedInitData);
-    if (token) {
-      cachedMrktToken = token;
-
-      await supabase
-        .from('mrkt_tokens')
-        .update({ token })
-        .eq('id', row.id);
-
-      console.log('MRKT token obtained and saved (length):', token.length);
-      return cachedMrktToken;
-    }
   }
 
   if (MRKT_TOKEN_ENV) {
@@ -263,13 +191,13 @@ async function requestMrktSaling(alert, token) {
 async function fetchMrkt(alert) {
   let token = await getMrktToken();
   if (!token) {
-    throw new Error('MRKT token is missing: set MRKT_TOKEN secret or insert Telegram initData into Supabase table mrkt_tokens');
+    throw new Error('MRKT token is missing: open Mini App in Telegram so it saves JWT token to mrkt_tokens');
   }
 
   let { res, text } = await requestMrktSaling(alert, token);
 
-  if ((res.status === 401 || res.status === 403) && cachedInitData) {
-    console.log('MRKT token rejected, refreshing via initData...');
+  if (res.status === 401 || res.status === 403) {
+    console.log('MRKT token rejected, reloading from Supabase...');
     token = await getMrktToken(true);
     if (token) {
       ({ res, text } = await requestMrktSaling(alert, token));
