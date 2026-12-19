@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>NFT Scanner | New Year Vibe</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{
+--bg:#050914;--card:rgba(15,23,42,.65);--text:#f8fafc;--hint:#94a3b8;
+--accent:#38bdf8;--accent-grad:linear-gradient(135deg,#38bdf8,#818cf8);
+--green:#10b981;--red:#f43f5e;--gold:#fbbf24;
+--border:rgba(255,255,255,.12);--radius:20px;
+--input-bg:rgba(255,255,255,.06);--nav-bg:rgba(5,9,20,.85);
+}
+body.light-theme{
+--bg:#f0f4f8;--card:rgba(255,255,255,.75);--text:#0f172a;--hint:#64748b;
+--border:rgba(0,0,0,.08);--input-bg:rgba(0,0,0,.04);--nav-bg:rgba(240,244,248,.85);
+}
+body{
+background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Inter',sans-serif;
+padding-bottom:100px;min-height:100vh;touch-action:manipulation;transition:background .4s,color .4s;
+background:linear-gradient(120deg,var(--bg) 0%,#0f172a 50%,var(--bg) 100%);
+background-size:200% 200%;animation:aurora 15s ease infinite;background-attachment:fixed;overflow-x:hidden;
+}
+@keyframes aurora{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+#snow-container{position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:9999;overflow:hidden}
+.snowflake{position:absolute;top:-20px;color:#fff;opacity:.6;animation:fall linear infinite;text-shadow:0 0 10px rgba(255,255,255,.8),0 0 20px rgba(56,189,248,.5)}
+@keyframes fall{to{transform:translateY(105vh) rotate(360deg)}}
+.tab{display:none;padding:24px 20px;animation:slideUp .5s cubic-bezier(.16,1,.3,1) forwards;opacity:0;transform:translateY(15px)}
+.tab.active{display:block}
+@keyframes slideUp{to{opacity:1;transform:translateY(0)}}
+h1{font-size:28px;font-weight:800;margin-bottom:24px;letter-spacing:-.7px;background:linear-gradient(to right,#fff,#94a3b8);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+body.light-theme h1{background:linear-gradient(to right,#0f172a,#64748b);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+h2{font-size:15px;font-weight:700;margin:28px 0 12px 4px;color:var(--hint);text-transform:uppercase;letter-spacing:.5px}
+.card{background:var(--card);border-radius:var(--radius);padding:20px;margin-bottom:16px;border:1px solid var(--border);backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px);box-shadow:0 8px 32px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.1);position:relative;overflow:hidden}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.3),transparent)}
+.segmented-control{display:flex;background:var(--input-bg);border-radius:12px;padding:4px;margin-bottom:16px}
+.segment-btn{flex:1;text-align:center;padding:10px 0;font-size:13px;font-weight:600;color:var(--hint);border-radius:10px;cursor:pointer;transition:.2s}
+.segment-btn.active{background:var(--card);color:var(--text);box-shadow:0 2px 10px rgba(0,0,0,.2)}
+.pills-container{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.pill{padding:10px 16px;background:var(--input-bg);border:1px solid var(--border);border-radius:24px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer;transition:.2s}
+.pill.active{background:var(--accent-grad);border-color:transparent;color:#fff;box-shadow:0 4px 15px rgba(56,189,248,.4)}
+.switch-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.switch-label{font-size:15px;font-weight:600}
+.switch-desc{font-size:12px;color:var(--hint);margin-top:2px}
+.switch{position:relative;width:52px;height:32px;background:var(--input-bg);border-radius:16px;cursor:pointer;transition:.3s;border:1px solid var(--border);flex-shrink:0}
+.switch::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;background:#fff;border-radius:50%;transition:.3s;box-shadow:0 2px 5px rgba(0,0,0,.2)}
+.switch.on{background:var(--green);border-color:var(--green);box-shadow:0 0 10px rgba(16,185,129,.5)}
+.switch.on::after{transform:translateX(20px)}
+.form-group{margin-bottom:16px}
+label{display:block;font-size:12px;color:var(--hint);margin-bottom:8px;font-weight:700;text-transform:uppercase;letter-spacing:.5px}.custom-select{position:relative;user-select:none;z-index:10}
+.custom-select-trigger{display:flex;justify-content:space-between;align-items:center;padding:16px;background:var(--input-bg);border:1px solid var(--border);border-radius:14px;color:var(--text);font-size:15px;font-weight:500;cursor:pointer;transition:.2s}
+.custom-select.open .custom-select-trigger{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,.2)}
+.custom-select-trigger .arrow{color:var(--hint);font-size:16px;transition:transform .3s}
+.custom-select.open .custom-select-trigger .arrow{transform:rotate(180deg)}
+.custom-select-dropdown{position:absolute;top:calc(100% + 8px);left:0;right:0;background:var(--bg);border:1px solid var(--border);border-radius:14px;box-shadow:0 15px 40px rgba(0,0,0,.6);display:none;flex-direction:column;max-height:240px;overflow:hidden;z-index:50}
+.custom-select.open .custom-select-dropdown{display:flex}
+.dropdown-search-wrapper{padding:12px;border-bottom:1px solid var(--border)}
+.dropdown-search-wrapper input{width:100%;padding:12px;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:14px;outline:none}
+.dropdown-options{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:2px}
+.dropdown-option{padding:14px;border-radius:10px;font-size:15px;font-weight:500;color:var(--text);cursor:pointer}
+.dropdown-option:active{background:rgba(56,189,248,.15);color:var(--accent)}
+.dropdown-empty{padding:20px;text-align:center;color:var(--hint);font-size:14px}
+.price-inputs{display:flex;gap:12px}
+.price-inputs>div{flex:1}
+input[type="number"],input[type="text"],textarea{width:100%;padding:16px;background:var(--input-bg);border:1px solid var(--border);border-radius:14px;color:var(--text);font-size:15px;font-weight:500;outline:none;transition:.2s}
+input:focus,textarea:focus{border-color:var(--accent);background:var(--card);box-shadow:0 0 15px rgba(56,189,248,.1)}
+.action-buttons{display:flex;gap:12px;margin-top:24px}
+.btn-primary{flex:1;padding:18px;background:var(--accent-grad);color:#fff;border:none;border-radius:16px;font-size:16px;font-weight:700;cursor:pointer;transition:.2s;box-shadow:0 6px 25px rgba(56,189,248,.4);position:relative;overflow:hidden}
+.btn-primary:active{transform:scale(.95);box-shadow:0 2px 10px rgba(56,189,248,.3)}
+.btn-secondary{flex:1;padding:18px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:16px;font-size:16px;font-weight:600;cursor:pointer;transition:.2s}
+.btn-secondary:active{transform:scale(.95)}
+.empty-state{text-align:center;padding:50px 20px;color:var(--hint)}
+.nav{position:fixed;bottom:0;left:0;right:0;background:var(--nav-bg);backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px);display:flex;justify-content:space-around;padding:12px 0 28px;border-top:1px solid var(--border);z-index:100}
+.nav-item{color:var(--hint);display:flex;flex-direction:column;align-items:center;font-size:11px;font-weight:600;cursor:pointer;user-select:none;padding:4px 8px;transition:.2s}
+.nav-item.active{color:var(--accent);transform:translateY(-2px);text-shadow:0 0 10px rgba(56,189,248,.5)}
+.nav-item .nav-ico{font-size:22px;margin-bottom:4px;transition:.2s}
+.nav-item.active .nav-ico{transform:scale(1.1)}
+.search-card{display:flex;justify-content:space-between;align-items:center;background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px;border:1px solid var(--border);box-shadow:0 4px 15px rgba(0,0,0,.1)}
+.search-info{flex:1;padding-right:12px}
+.search-title{font-size:16px;font-weight:700;margin-bottom:6px;color:var(--text)}
+.search-desc{font-size:12px;color:var(--hint);line-height:1.4;margin-bottom:8px}
+.search-tags{display:flex;gap:6px;align-items:center}
+.market-tag{padding:3px 8px;background:rgba(56,189,248,.15);color:var(--accent);font-size:10px;font-weight:700;border-radius:6px;border:1px solid rgba(56,189,248,.3);text-transform:uppercase}
+.search-controls{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
+.search-delete{color:var(--red);font-size:13px;font-weight:600;cursor:pointer}
+.search-delete:active{opacity:.7}
+.finding-card{display:flex;gap:12px;background:var(--card);padding:14px;border-radius:16px;margin-bottom:10px;border:1px solid var(--border)}
+.finding-img{width:64px;height:64px;border-radius:14px;background:linear-gradient(135deg,#38bdf8,#818cf8);display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0}
+.finding-info{flex:1}
+.finding-title{font-size:15px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.finding-tag{font-size:10px;background:var(--accent);color:#fff;padding:2px 8px;border-radius:6px;font-weight:700}
+.finding-desc{font-size:12px;color:var(--hint);margin-top:4px}
+.finding-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+.finding-price{font-size:16px;font-weight:700;color:var(--accent)}
+.finding-link{font-size:12px;color:var(--green);font-weight:700;text-decoration:none}
+.sub-grid{display:flex;gap:12px;overflow-x:auto;padding-top:15px;padding-bottom:8px;margin-bottom:12px;scrollbar-width:none}
+.sub-grid::-webkit-scrollbar{display:none}
+.sub-card{min-width:140px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;text-align:center;cursor:pointer;position:relative;transition:all .3s cubic-bezier(.4,0,.2,1)}
+.sub-card.active{border-color:var(--accent);background:rgba(56,189,248,.08);box-shadow:0 8px 25px rgba(56,189,248,.2);transform:translateY(-2px)}
+.sub-badge{position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:var(--green);color:#000;font-size:10px;font-weight:800;padding:3px 10px;border-radius:10px;white-space:nowrap;box-shadow:0 2px 10px rgba(16,185,129,.4)}
+.sub-badge.gold{background:var(--gold);box-shadow:0 2px 10px rgba(251,191,36,.4)}
+.sub-badge.trial{background:var(--accent);color:#fff;box-shadow:0 2px 10px rgba(56,189,248,.4)}
+.promo-wrapper{display:flex;gap:10px;margin-bottom:24px}
+.promo-wrapper input{flex:1;text-transform:uppercase}
+.promo-wrapper button{background:var(--card);border:1px solid var(--border);color:var(--text);padding:0 20px;border-radius:14px;font-weight:700;cursor:pointer;transition:.2s}
+.user-card{display:flex;align-items:center;gap:16px}
+.user-avatar{width:60px;height:60px;border-radius:16px;object-fit:cover;border:2px solid var(--accent);box-shadow:0 0 15px rgba(56,189,248,.3)}
+.user-status{padding:8px 14px;border-radius:20px;font-size:12px;font-weight:800}
+#diagOutput{font-size:11px;color:#30d158;background:#000;padding:10px;border-radius:8px;overflow-x:auto;max-height:450px;display:none;font-family:monospace;white-space:pre-wrap;word-break:break-all;margin-top:10px;border:1px solid var(--border)}
+.new-year-banner{background:rgba(255,255,255,.04);color:var(--hint);padding:10px 16px;border-radius:12px;margin-bottom:16px;display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border);box-shadow:none;text-align:center;opacity:.9}
+.new-year-banner h3{font-size:13px;font-weight:600;text-transform:none;letter-spacing:.2px;margin:0;color:var(--hint)}
+.new-year-banner span{font-size:16px!important}
+</style>
+</head>
+<body>
+<div id="snow-container"></div><div id="tab-search" class="tab active">
+<h1 data-i18n="searchTitle">❄️ Поиск лучшего ❄️</h1>
+<div class="form-group">
+<label data-i18n="gift">🎁 Подарок</label>
+<div class="custom-select" id="collectionSelectContainer">
+<div class="custom-select-trigger" id="collectionTrigger">
+<span id="collectionSelectedText" data-i18n="selectColl">Не выбран — ищу всё</span><span class="arrow">⌄</span>
+</div>
+<div class="custom-select-dropdown">
+<div class="dropdown-search-wrapper"><input type="text" id="collectionSearchInput" data-i18n-ph="searchColl" placeholder="Поиск коллекции..."></div>
+<div class="dropdown-options" id="collectionOptions"></div>
+</div>
+</div>
+</div>
+<div class="form-group">
+<label data-i18n="bgLabel">🌨️ Фон (для монохрома)</label>
+<div class="custom-select" id="backgroundSelectContainer">
+<div class="custom-select-trigger" id="backgroundTrigger">
+<span id="backgroundSelectedText" data-i18n="any">Любой</span><span class="arrow">⌄</span>
+</div>
+<div class="custom-select-dropdown">
+<div class="dropdown-search-wrapper"><input type="text" id="backgroundSearchInput" data-i18n-ph="searchBg" placeholder="Поиск фона..."></div>
+<div class="dropdown-options" id="backgroundOptions"></div>
+</div>
+</div>
+</div>
+<label data-i18n="whatToFind">✨ Что искать</label>
+<div class="pills-container" id="searchType">
+<div class="pill active" data-val="any" data-i18n="any">Любой</div>
+<div class="pill" data-val="mono" data-i18n="mono">Монохром</div>
+<div class="pill" data-val="beauty" data-i18n="beauty">Красивый №</div>
+</div>
+<div class="switch-row">
+<div>
+<div class="switch-label" data-i18n="liquid">❄️ Только ликвидные</div>
+<div class="switch-desc" data-i18n="liquidDesc">Модель продавалась 5+ раз за 7 дней</div>
+</div>
+<div class="switch on" id="liquidSwitch"></div>
+</div>
+<label><span data-i18n="budget">💰 Бюджет за лот,</span> <span class="cur-label">TON</span></label>
+<div class="price-inputs" style="margin-bottom:20px;">
+<div><input type="number" id="minPrice" placeholder="0" step="0.1"></div>
+<div><input type="number" id="maxPrice" placeholder="∞" step="0.1"></div>
+</div>
+<label data-i18n="platforms">🏛️ Площадки</label>
+<div class="pills-container" id="platformSelect">
+<div class="pill active" data-val="mrkt">MRKT</div>
+</div>
+<div class="action-buttons">
+<button class="btn-primary" id="btnSearchNow" data-i18n="findNow">Найти сейчас</button>
+<button class="btn-secondary" id="btnSearchConst"><span>+ </span><span data-i18n="findConst">Искать постоянно</span></button>
+</div>
+</div>
+<div id="tab-best" class="tab">
+<h1 data-i18n="findings">🌟 Находки</h1>
+<div id="findingsContainer">
+<div class="empty-state">
+<div style="font-size:50px;margin-bottom:16px;">☃️</div>
+<div style="font-weight:700;color:var(--text);font-size:18px;">Загрузка...</div>
+</div>
+</div>
+</div>
+<div id="tab-scans" class="tab">
+<h1 data-i18n="mySearches">📡 Поиски</h1>
+<div id="scansContainer">
+<div class="empty-state">
+<div style="font-size:50px;margin-bottom:16px;filter:drop-shadow(0 0 20px rgba(56,189,248,.5));">🌨️</div>
+<div style="font-weight:700;color:var(--text);font-size:18px;" data-i18n="noScans">Нет активных сканов</div>
+<div style="font-size:14px;margin-top:6px;" data-i18n="noScansDesc">Создайте новый запрос на вкладке «Поиск».</div>
+</div>
+</div>
+</div>
+<div id="tab-profile" class="tab">
+<h1 data-i18n="profile">🎅 Профиль</h1>
+<div class="card user-card">
+<img id="userAvatar" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect fill='%2327272a' width='100' height='100'/><circle cx='50' cy='40' r='20' fill='%23a1a1aa'/><path d='M20 100 Q50 60 80 100' fill='%23a1a1aa'/></svg>" class="user-avatar">
+<div style="flex:1;">
+<div id="userName" style="font-size:19px;font-weight:800;">User</div>
+<div id="userHandle" style="font-size:13px;color:var(--hint);font-weight:500;">@username</div>
+</div>
+<div id="userStatus" class="user-status" style="background:rgba(56,189,248,.1);color:var(--accent);">Бесплатно</div>
+</div>
+<h2 data-i18n="subscription">🎁 Подписка</h2>
+<div class="new-year-banner">
+<span>🎄</span><h3>Новогодние скидки!</h3><span>❄️</span>
+</div>
+<div class="sub-grid">
+<div class="sub-card" data-plan="trial" onclick="selectSub(this)" id="trialCard">
+<div class="sub-badge trial">Тест</div>
+<div style="font-size:13px;color:var(--accent);font-weight:700;" data-i18n="trial">3 дня</div>
+<div style="font-size:20px;font-weight:800;margin-top:6px;">0 <span class="cur-label" style="font-size:11px;color:var(--hint);">RUB</span></div>
+</div>
+<div class="sub-card" data-plan="week" onclick="selectSub(this)">
+<div class="sub-badge">-33%</div>
+<div style="font-size:13px;color:var(--hint);font-weight:700;" data-i18n="week">Неделя</div>
+<div id="oldPriceWeek" style="font-size:16px;font-weight:700;margin-top:6px;color:var(--hint);text-decoration:line-through;">150 <span class="cur-label" style="font-size:11px;">RUB</span></div>
+<div id="priceWeek" style="font-size:20px;font-weight:800;color:var(--text);">100 <span class="cur-label" style="font-size:11px;color:var(--hint);">RUB</span></div>
+</div>
+<div class="sub-card active" data-plan="month" onclick="selectSub(this)">
+<div class="sub-badge gold">-37%</div>
+<div style="font-size:13px;color:var(--accent);font-weight:700;" data-i18n="month">Месяц</div>
+<div id="oldPriceMonth" style="font-size:16px;font-weight:700;margin-top:6px;color:var(--hint);text-decoration:line-through;">400 <span class="cur-label" style="font-size:11px;">RUB</span></div>
+<div id="priceMonth" style="font-size:20px;font-weight:800;color:var(--accent);">250 <span class="cur-label" style="font-size:11px;color:var(--hint);">RUB</span></div>
+</div>
+<div class="sub-card" data-plan="life" onclick="selectSub(this)">
+<div class="sub-badge">-35%</div>
+<div style="font-size:13px;color:var(--gold);font-weight:700;" data-i18n="lifetime">Навсегда</div>
+<div id="oldPriceLife" style="font-size:16px;font-weight:700;margin-top:6px;color:var(--hint);text-decoration:line-through;">700 <span class="cur-label" style="font-size:11px;">RUB</span></div>
+<div id="priceLife" style="font-size:20px;font-weight:800;color:var(--gold);">450 <span class="cur-label" style="font-size:11px;color:var(--hint);">RUB</span></div>
+</div>
+</div>
+<button class="btn-primary" id="payBtn" style="width:100%;margin-bottom:20px;background:linear-gradient(135deg,#f43f5e,#e11d48);box-shadow:0 6px 25px rgba(244,63,94,.4);" data-i18n="payBtn">Оплатить подписку</button>
+<div class="promo-wrapper">
+<input type="text" id="promoInput" data-i18n-ph="promoPh" placeholder="Промокод">
+<button id="promoBtn" data-i18n="enter">Ввести</button>
+</div><h2 data-i18n="settings">⚙️ Настройки</h2>
+<div class="card" style="padding:20px;">
+<label data-i18n="currency">Валюта</label>
+<div class="segmented-control" id="currencyControl">
+<div class="segment-btn active" data-val="RUB">RUB</div>
+<div class="segment-btn" data-val="TON">TON</div>
+<div class="segment-btn" data-val="USD">USD</div>
+<div class="segment-btn" data-val="Stars">Stars</div>
+</div>
+<label data-i18n="language">Язык</label>
+<div class="segmented-control" id="langControl">
+<div class="segment-btn active" data-val="ru">Русский</div>
+<div class="segment-btn" data-val="en">English</div>
+</div>
+<label data-i18n="theme">Тема</label>
+<div class="segmented-control" id="themeControl">
+<div class="segment-btn" data-val="tg" data-i18n="likeTg">Как в TG</div>
+<div class="segment-btn active" data-val="dark" data-i18n="dark">Тёмная</div>
+<div class="segment-btn" data-val="light" data-i18n="light">Светлая</div>
+</div>
+<div class="switch-row" style="margin-top:24px;margin-bottom:0;">
+<div>
+<div class="switch-label" data-i18n="quiet">🌙 Тихие часы</div>
+<div class="switch-desc" data-i18n="quietDesc">Не присылать уведомления ночью</div>
+</div>
+<div class="switch" id="quietSwitch"></div>
+</div>
+</div>
+<h2 data-i18n="support">💬 Техподдержка</h2>
+<div class="card" style="padding:24px;text-align:center;">
+<div style="font-size:40px;margin-bottom:12px;">🎄</div>
+<div style="font-size:14px;color:var(--hint);margin-bottom:20px;line-height:1.5;">Возникли вопросы или проблемы с оплатой?<br>Напишите нам!</div>
+<button id="supportBtn" class="btn-primary" style="width:100%;background:var(--green);color:#000;box-shadow:0 4px 15px rgba(16,185,129,.3);">Написать в поддержку</button>
+</div>
+<h2 data-i18n="diagnostics">🛠️ Диагностика и токен MRKT</h2>
+<div class="card" style="padding:16px;">
+<label>MRKT токен / JWT (вручную)</label>
+<input type="text" id="mrktTokenInput" placeholder="Вставьте сюда MRKT токен (eyJ... или Authorization)" style="margin-bottom:10px;">
+<button id="saveMrktTokenBtn" class="btn-primary" style="width:100%;margin-bottom:10px;background:var(--accent-grad);">Сохранить токен MRKT</button>
+<button id="diagBtn" class="btn-primary" style="width:100%;margin-bottom:10px;background:var(--card);border:1px solid var(--border);color:var(--text);box-shadow:none;">Запустить диагностику (initData + MRKT)</button>
+<pre id="diagOutput"></pre>
+</div>
+</div>
+<div class="nav">
+<div class="nav-item active" data-tab="search"><div class="nav-ico">🔍</div><span data-i18n="navSearch">Поиск</span></div>
+<div class="nav-item" data-tab="best"><div class="nav-ico">✨</div><span data-i18n="navBest">Лучшее</span></div>
+<div class="nav-item" data-tab="scans"><div class="nav-ico">📡</div><span data-i18n="navScans">Поиски</span></div>
+<div class="nav-item" data-tab="profile"><div class="nav-ico">👤</div><span data-i18n="navProfile">Профиль</span></div>
+</div>
+<script>
+const SUPABASE_URL='https://lvcfnqnvocknwibyqykc.supabase.co';
+const SUPABASE_KEY='sb_publishable_yI5cZmIvnRqowT0qFwV5Bg_-k2AQUBn';
+let supabaseClient=null;
+try{if(window.supabase?.createClient)supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);}catch(e){}
+const tg=window.Telegram?.WebApp;
+if(tg){try{tg.ready();tg.expand();}catch(e){}}
+const userId=tg?.initDataUnsafe?.user?.id?.toString()||'8569671656';
+const USE_NETLIFY_PROXY=location.protocol==='https:'&&!location.hostname.includes('telegram');
+const MRKT_API_BASE=USE_NETLIFY_PROXY?'/mrkt-api/v1':'https://api.tgmrkt.io/api/v1';
+const RATES={TON:1,RUB:62,USD:0.75,Stars:35};
+const SUB_PRICES={RUB:{week:100,month:250,life:450},TON:{week:1.6,month:4,life:7},USD:{week:1,month:3,life:5},Stars:{week:60,month:150,life:270}};
+const OLD_PRICES={RUB:{week:150,month:400,life:700},TON:{week:3,month:7,life:12},USD:{week:2,month:5,life:9},Stars:{week:100,month:300,life:500}};
+const i18n={
+ru:{searchTitle:'❄️ Поиск лучшего ❄️',gift:'🎁 Подарок',loading:'Загрузка...',any:'Любой',searchColl:'Поиск коллекции...',searchBg:'Поиск фона...',bgLabel:'🌨️ Фон (для монохрома)',whatToFind:'✨ Что искать',allFind:'Всё выгодное',mono:'Монохром',beauty:'Красивый №',liquid:'❄️ Только ликвидные',liquidDesc:'Модель продавалась 5+ раз за 7 дней',budget:'💰 Бюджет за лот,',platforms:'🏛️ Площадки',findNow:'Найти сейчас',findConst:'Искать постоянно',findings:'🌟 Находки',scannerActive:'Сканер активен',scannerDesc:'Бот ищет подарки ниже рыночной цены.',mySearches:'📡 Поиски',noScans:'Нет активных сканов',noScansDesc:'Создайте новый запрос на вкладке «Поиск».',profile:'🎅 Профиль',free:'Бесплатно',pro:'PRO 👑',subscription:'🎁 Подписка',week:'Неделя',month:'Месяц',lifetime:'Навсегда',trial:'3 дня',payBtn:'Оплатить подписку',promoPh:'Промокод',enter:'Ввести',settings:'⚙️ Настройки',currency:'Валюта',language:'Язык',theme:'Тема',likeTg:'Как в TG',dark:'Тёмная',light:'Светлая',quiet:'🌙 Тихие часы',quietDesc:'Не присылать уведомления ночью',support:'💬 Техподдержка',diagnostics:'🛠️ Диагностика',navSearch:'Поиск',navBest:'Лучшее',navScans:'Поиски',navProfile:'Профиль',selectColl:'Не выбран — ищу всё',noResults:'Ничего не найдено',loadErr:'Ошибка загрузки',noConn:'Нет связи',promoOk:'Промокод активирован!',promoBad:'Неверный код',scanAdded:'Поиск добавлен!',chooseColl:'Выберите коллекцию',trialActivated:'Пробный период на 3 дня активирован!'},
+en:{searchTitle:'❄️ Find the best ❄️',gift:'🎁 Gift',loading:'Loading...',any:'Any',searchColl:'Search collection...',searchBg:'Search background...',bgLabel:'🌨️ Background',whatToFind:'✨ What to find',allFind:'All profitable',mono:'Monochrome',beauty:'Beautiful №',liquid:'❄️ Liquid only',liquidDesc:'Model sold 5+ times in 7 days',budget:'💰 Budget per lot,',platforms:'🏛️ Platforms',findNow:'Find now',findConst:'Track constantly',findings:'🌟 Findings',scannerActive:'Scanner active',scannerDesc:'Bot searches gifts below market price.',mySearches:'📡 Searches',noScans:'No active scans',noScansDesc:'Create a new request.',profile:'🎅 Profile',free:'Free',pro:'PRO 👑',subscription:'🎁 Subscription',week:'Week',month:'Month',lifetime:'Lifetime',trial:'3 days',payBtn:'Pay for subscription',promoPh:'Promo code',enter:'Enter',settings:'⚙️ Settings',currency:'Currency',language:'Language',theme:'Theme',likeTg:'Like TG',dark:'Dark',light:'Light',quiet:'🌙 Quiet hours',quietDesc:'No notifications at night',support:'💬 Support',diagnostics:'🛠️ Diagnostics',navSearch:'Search',navBest:'Best',navScans:'Scans',navProfile:'Profile',selectColl:'Not selected — search all',noResults:'Nothing found',loadErr:'Load error',noConn:'No connection',promoOk:'Promo activated!',promoBad:'Invalid code',scanAdded:'Scan added!',chooseColl:'Choose a collection',trialActivated:'3-day trial activated!'}
+};
+let state={collection:'',background:'',isMono:false,isBeauty:false,liquid:true};
+let dbCollections=[],dbBackgrounds=[],collSelect,bgSelect;
+let selectedPlan='month';
+let settings={theme:localStorage.getItem('theme')||'dark',currency:localStorage.getItem('currency')||'RUB',lang:localStorage.getItem('lang')||'ru',quiet:localStorage.getItem('quiet')==='true'};const t=(key)=>i18n[settings.lang]?.[key]||i18n.ru[key]||key;
+const haptic=()=>{if(tg?.HapticFeedback)try{tg.HapticFeedback.selectionChanged();}catch(e){}};
+const notify=(type)=>{if(tg?.HapticFeedback)try{tg.HapticFeedback.notificationOccurred(type);}catch(e){}};
+const alertMsg=(msg)=>{if(tg?.showAlert)tg.showAlert(msg);else alert(msg);};
+function formatPrice(tonValue){const v=parseFloat(tonValue)*RATES[settings.currency];return Math.round(v).toLocaleString('ru-RU');}
+function updateCurrencyDisplay(){
+document.querySelectorAll('.cur-val').forEach(el=>{el.innerText=formatPrice(el.getAttribute('data-ton'));});
+document.querySelectorAll('.cur-label').forEach(el=>{el.innerText=settings.currency;});
+const p=SUB_PRICES[settings.currency],op=OLD_PRICES[settings.currency];
+const elW=document.getElementById('priceWeek'),elM=document.getElementById('priceMonth'),elL=document.getElementById('priceLife');
+if(elW)elW.innerHTML=`${p.week} <span class="cur-label" style="font-size:11px;color:var(--hint);">${settings.currency}</span>`;
+if(elM)elM.innerHTML=`${p.month} <span class="cur-label" style="font-size:11px;color:var(--hint);">${settings.currency}</span>`;
+if(elL)elL.innerHTML=`${p.life} <span class="cur-label" style="font-size:11px;color:var(--hint);">${settings.currency}</span>`;
+const oldW=document.getElementById('oldPriceWeek'),oldM=document.getElementById('oldPriceMonth'),oldL=document.getElementById('oldPriceLife');
+if(oldW)oldW.innerHTML=`${op.week} <span class="cur-label" style="font-size:11px;">${settings.currency}</span>`;
+if(oldM)oldM.innerHTML=`${op.month} <span class="cur-label" style="font-size:11px;">${settings.currency}</span>`;
+if(oldL)oldL.innerHTML=`${op.life} <span class="cur-label" style="font-size:11px;">${settings.currency}</span>`;
+}
+function applyLanguage(){
+document.querySelectorAll('[data-i18n]').forEach(el=>{const val=i18n[settings.lang]?.[el.getAttribute('data-i18n')]||i18n.ru[el.getAttribute('data-i18n')];if(val)el.innerText=val;});
+document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const val=i18n[settings.lang]?.[el.getAttribute('data-i18n-ph')]||i18n.ru[el.getAttribute('data-i18n-ph')];if(val)el.placeholder=val;});
+const collTrigger=document.getElementById('collectionSelectedText');
+if(collTrigger&&(collTrigger.innerText.includes('Не выбран')||collTrigger.innerText.includes('Not selected')))collTrigger.innerText=t('selectColl');
+const bgTrigger=document.getElementById('backgroundSelectedText');
+if(bgTrigger&&(bgTrigger.innerText==='Любой'||bgTrigger.innerText==='Any'))bgTrigger.innerText=t('any');
+}
+function applySettings(){
+document.body.classList.remove('light-theme');
+if(settings.theme==='light')document.body.classList.add('light-theme');
+else if(settings.theme==='tg'&&tg?.colorScheme==='light')document.body.classList.add('light-theme');
+const isPro=localStorage.getItem('is_premium')==='true';
+const statusEl=document.getElementById('userStatus');
+if(statusEl){statusEl.innerText=isPro?t('pro'):t('free');statusEl.style.background=isPro?'rgba(251,191,36,.15)':'rgba(56,189,248,.1)';statusEl.style.color=isPro?'#fbbf24':'var(--accent)';}
+document.querySelectorAll('#currencyControl .segment-btn').forEach(b=>b.classList.toggle('active',b.getAttribute('data-val')===settings.currency));
+document.querySelectorAll('#langControl .segment-btn').forEach(b=>b.classList.toggle('active',b.getAttribute('data-val')===settings.lang));
+document.querySelectorAll('#themeControl .segment-btn').forEach(b=>b.classList.toggle('active',b.getAttribute('data-val')===settings.theme));
+const qs=document.getElementById('quietSwitch');if(qs)qs.classList.toggle('on',settings.quiet);
+const trialCard=document.getElementById('trialCard');
+if(trialCard&&localStorage.getItem('trial_used')==='true'){trialCard.style.display='none';}
+}
+function initCustomSelect(config){
+const container=document.getElementById(config.containerId),trigger=document.getElementById(config.triggerId);
+const textEl=document.getElementById(config.textId),searchInput=document.getElementById(config.searchId),optionsContainer=document.getElementById(config.optionsId);
+if(!container||!trigger||!textEl||!searchInput||!optionsContainer)return null;
+function renderOptions(items,showAny){
+optionsContainer.innerHTML='';
+if(showAny){const anyOpt=document.createElement('div');anyOpt.className='dropdown-option';anyOpt.innerText=t(config.anyTextKey);anyOpt.onclick=(e)=>{e.stopPropagation();selectValue('',t(config.anyTextKey));};optionsContainer.appendChild(anyOpt);}
+if(!items||items.length===0){const empty=document.createElement('div');empty.className='dropdown-empty';empty.innerText=t('noResults');optionsContainer.appendChild(empty);return;}
+items.forEach(item=>{if(!item)return;const opt=document.createElement('div');opt.className='dropdown-option';opt.innerText=item;opt.onclick=(e)=>{e.stopPropagation();selectValue(item,item);};optionsContainer.appendChild(opt);});
+}
+function selectValue(val,displayText){textEl.innerText=displayText;container.classList.remove('open');haptic();config.onSelect(val);}
+trigger.addEventListener('click',(e)=>{e.stopPropagation();document.querySelectorAll('.custom-select').forEach(el=>{if(el!==container)el.classList.remove('open');});container.classList.toggle('open');if(container.classList.contains('open')){searchInput.value='';renderOptions(config.data(),true);setTimeout(()=>{try{searchInput.focus();}catch(e){}},100);}});
+document.addEventListener('click',(e)=>{if(!container.contains(e.target))container.classList.remove('open');});
+searchInput.addEventListener('click',(e)=>e.stopPropagation());
+searchInput.addEventListener('input',(e)=>{const term=e.target.value.toLowerCase().trim();renderOptions((config.data()||[]).filter(item=>item&&item.toLowerCase().includes(term)),term==='');});
+return {refresh:()=>{renderOptions(config.data()||[],true);}};
+}
+function loadCollections(){if(!supabaseClient)return;supabaseClient.from('collections').select('name').order('name').then(res=>{if(res.error)document.getElementById('collectionSelectedText').innerText=t('loadErr');else{dbCollections=(res.data||[]).map(c=>c.name);if(collSelect)collSelect.refresh();}});}
+function loadBackgrounds(){if(!supabaseClient)return;supabaseClient.from('backgrounds').select('name').order('name').then(res=>{if(!res.error){dbBackgrounds=(res.data||[]).map(b=>b.name);if(bgSelect)bgSelect.refresh();}});}
+function fetchActiveScans(){
+const container=document.getElementById('scansContainer');if(!container||!supabaseClient)return;
+container.innerHTML=`<div style="text-align:center;padding:20px;color:var(--hint);">${t('loading')}</div>`;
+supabaseClient.from('user_alerts').select('*').eq('user_id',userId).order('id',{ascending:false}).then(res=>{
+if(res.error||!res.data||res.data.length===0){container.innerHTML=`<div class="empty-state"><div style="font-size:50px;margin-bottom:16px;filter:drop-shadow(0 0 20px rgba(56,189,248,.5));">🌨️</div><div style="font-weight:700;color:var(--text);font-size:18px;">${t('noScans')}</div><div style="font-size:14px;margin-top:6px;">${t('noScansDesc')}</div></div>`;return;}
+container.innerHTML='';
+res.data.forEach(scan=>{
+let styleText='любой стиль';if(scan.is_monochrome&&scan.is_beauty)styleText='монохром или номер';else if(scan.is_monochrome)styleText='монохром';else if(scan.is_beauty)styleText='номер';
+let priceText='без лимита';if(scan.max_price_ton>0&&scan.max_price_ton<999999)priceText=`до ${scan.max_price_ton} TON`;if(scan.min_price_ton>0&&scan.max_price_ton>0&&scan.max_price_ton<999999)priceText=`${scan.min_price_ton} - ${scan.max_price_ton} TON`;
+const descText=`быстрый флип • ${styleText} • ликвидные • маржа от 5% • ${priceText}`;
+const titleText=(!scan.collection_name||scan.collection_name==='__ALL__'||scan.collection_name==='Любой')?'Любой подарок':scan.collection_name;
+const tagsHtml=`<div class="search-tags"><span class="market-tag">MRKT</span></div>`;
+const el=document.createElement('div');el.className='search-card';
+el.innerHTML=`<div class="search-info"><div class="search-title">${titleText}</div><div class="search-desc">${descText}</div>${tagsHtml}</div><div class="search-controls"><div class="switch ${scan.is_active?'on':''}" onclick="toggleScan('${scan.id}', this)"></div><div class="search-delete" onclick="deleteScan('${scan.id}', this)">Удалить</div></div>`;
+container.appendChild(el);
+});
+});
+}
+window.toggleScan=(id,el)=>{haptic();const isTurningOn=!el.classList.contains('on');el.classList.toggle('on');supabaseClient.from('user_alerts').update({is_active:isTurningOn}).eq('id',id).then(res=>{if(res.error){el.classList.toggle('on');alertMsg('Ошибка обновления статуса');}});};
+window.deleteScan=async(id,btn)=>{haptic();const originalText=btn.innerText;btn.innerText='...';try{const {data,error}=await supabaseClient.from('user_alerts').delete().eq('id',id).select();if(error)throw new Error("Ошибка БД: "+error.message);if(data&&data.length===0)throw new Error("База заблокировала удаление. Выполните SQL!");notify('success');btn.closest('.search-card').remove();if(document.getElementById('scansContainer').children.length===0)fetchActiveScans();}catch(err){console.error("Delete Error:",err);alertMsg(err.message);btn.innerText='Ошибка';setTimeout(()=>{btn.innerText=originalText;},2000);}};
+window.deleteFinding=async(id,btn)=>{haptic();const originalText=btn.innerText;btn.innerText='...';try{const {data,error}=await supabaseClient.from('findings').delete().eq('id',id).select();if(error)throw new Error("Ошибка БД: "+error.message);if(data&&data.length===0)throw new Error("База заблокировала удаление (RLS)");notify('success');btn.closest('.finding-card').remove();if(document.getElementById('findingsContainer').children.length===0)loadFindings();}catch(err){console.error("Delete finding error:",err);alertMsg(err.message);btn.innerText='Ошибка';setTimeout(()=>{btn.innerText=originalText;},2000);}};
+async function loadFindings(){
+const container=document.getElementById('findingsContainer');if(!container||!supabaseClient)return;
+container.innerHTML=`<div style="text-align:center;padding:20px;color:var(--hint);">${t('loading')}</div>`;
+const {data,error}=await supabaseClient.from('findings').select('*').eq('user_id',userId).order('created_at',{ascending:false}).limit(30);
+if(error||!data||data.length===0){container.innerHTML=`<div class="empty-state"><div style="font-size:50px;margin-bottom:16px;">🔎</div><div style="font-weight:700;color:var(--text);font-size:18px;">Подарок не найден</div><div style="font-size:14px;margin-top:6px;">Пока нет подходящих лотов. Бот продолжает искать.</div></div>`;return;}
+container.innerHTML='';
+data.forEach(f=>{
+const colTitle=(!f.collection_name||f.collection_name==='__ALL__'||f.collection_name==='Любой')?'Любой подарок':f.collection_name;
+if(f.item_id==='NOT_FOUND'||f.beauty_type==='NOT_FOUND'){
+const el=document.createElement('div');el.className='finding-card';
+el.innerHTML=`<div class="finding-img">🔎</div><div class="finding-info"><div class="finding-title">Подарок не найден</div><div class="finding-desc">Запрос: ${colTitle}${f.background?' • Фон: '+f.background:''}${f.is_monochrome?' • Монохром':''}</div><div class="finding-bottom"><div class="finding-price" style="color:var(--hint);font-size:13px;">MRKT: подходящих лотов нет</div><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div>`;
+container.appendChild(el);return;
+}
+const tags=[];if(f.is_monochrome)tags.push('MONO');if(f.beauty_type)tags.push(f.beauty_type);
+const tagsHtml=tags.map(tag=>`<span class="finding-tag">${tag}</span>`).join(' ');
+let itemUrl=f.item_url||f.item_address||'';
+if(!itemUrl||itemUrl==='demo'||itemUrl.includes('getgems.io')){itemUrl=f.item_id?`https://t.me/mrkt/app?startapp=gift_${f.item_id}`:'https://t.me/mrkt/app';}
+const el=document.createElement('div');el.className='finding-card';
+el.innerHTML=`<div class="finding-img">🎁</div><div class="finding-info"><div class="finding-title">${colTitle} #${f.item_id} ${tagsHtml}</div><div class="finding-desc">${f.background?'Фон: '+f.background:'Любой фон'}</div><div class="finding-bottom"><div class="finding-price">💎 ${formatPrice(f.price_ton)} ${settings.currency}</div><div style="display:flex;align-items:center;gap:10px;"><a class="finding-link" href="${itemUrl}" target="_blank">Купить →</a><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div></div>`;
+container.appendChild(el);
+});
+  }let searchPollTimer=null;
+function startSearchPolling(){
+if(searchPollTimer)clearInterval(searchPollTimer);
+let attempts=0;
+searchPollTimer=setInterval(async()=>{
+attempts++;
+try{
+const {data:activeOnce}=await supabaseClient.from('user_alerts').select('id').eq('user_id',userId).eq('is_once',true).eq('is_active',true);
+const stillActive=activeOnce&&activeOnce.length>0;
+if(!stillActive||attempts>=24){clearInterval(searchPollTimer);searchPollTimer=null;await loadFindings();}
+}catch(e){}
+},15000);
+}
+async function authMrktAndSave(initData){
+if(!initData||!supabaseClient)return{ok:false,reason:'no initData'};
+const endpoints=[`${MRKT_API_BASE}/auth`,'https://api.tgmrkt.io/api/v1/auth'];
+const bodies=[{data:initData},{initData:initData}];
+let last={status:0,text:'none'};
+for(const url of endpoints){
+for(const body of bodies){
+try{
+const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/plain, */*'},body:JSON.stringify(body)});
+const txt=await r.text();
+last={status:r.status,text:txt,url,bodyKeys:Object.keys(body)};
+if(r.ok){
+let j;try{j=JSON.parse(txt);}catch(e){continue;}
+const token=j.token||j.accessToken||j.access_token||j.jwt||(j.data&&(j.data.token||j.data.accessToken||j.data.jwt));
+if(token){
+await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
+await supabaseClient.from('mrkt_tokens').insert({token});
+return{ok:true,token,status:r.status,text:txt,url};
+}
+}
+}catch(e){last={status:0,text:e.message,url};}
+}
+}
+return{ok:false,...last};
+}
+async function searchNow(){
+if(!supabaseClient){alertMsg(t('noConn'));return;}
+const btn=document.getElementById('btnSearchNow');const orig=btn.innerText;
+btn.disabled=true;btn.innerText='⏳ Отправка...';
+try{
+const minVal=parseFloat(document.getElementById('minPrice').value)||0;
+const maxVal=parseFloat(document.getElementById('maxPrice').value);
+const maxPrice=(maxVal>0)?maxVal:999999;
+const {error}=await supabaseClient.from('user_alerts').insert({user_id:userId,collection_name:state.collection||'__ALL__',target_background:state.background||null,is_monochrome:state.isMono,is_beauty:state.isBeauty,min_price_ton:minVal,max_price_ton:maxPrice,is_active:true,is_once:true});
+if(error)throw new Error(error.message);
+if(tg?.initData){const res=await authMrktAndSave(tg.initData);if(res.ok)console.log('MRKT JWT saved:',res.token.length);}
+notify('success');
+document.getElementById('findingsContainer').innerHTML=`<div class="empty-state"><div style="font-size:40px;margin-bottom:12px;">⏳</div><div style="font-weight:700;color:var(--text);font-size:16px;">Запрос отправлен боту</div><div style="font-size:13px;margin-top:4px;">Бот проверит MRKT (обычно 5–15 минут) и пришлёт результат сюда и в Telegram</div></div>`;
+document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.getAttribute('data-tab')==='best'));
+document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
+document.getElementById('tab-best').classList.add('active');
+startSearchPolling();
+}catch(e){console.error(e);alertMsg('Ошибка: '+e.message);}
+finally{btn.disabled=false;btn.innerText=orig;}
+}
+document.querySelectorAll('.nav-item').forEach(item=>{
+item.addEventListener('click',function(){
+document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
+document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+this.classList.add('active');
+document.getElementById('tab-'+this.getAttribute('data-tab')).classList.add('active');
+if(this.getAttribute('data-tab')==='scans')fetchActiveScans();
+if(this.getAttribute('data-tab')==='best')loadFindings();
+haptic();
+});
+});
+const setupSeg=(id,cb)=>{const c=document.getElementById(id);if(!c)return;c.querySelectorAll('.segment-btn').forEach(b=>b.addEventListener('click',function(){c.querySelectorAll('.segment-btn').forEach(x=>x.classList.remove('active'));this.classList.add('active');cb(this.getAttribute('data-val'));haptic();}));};
+const setupSwitch=(id,cb)=>{const el=document.getElementById(id);if(!el)return;el.addEventListener('click',function(){this.classList.toggle('on');cb(this.classList.contains('on'));haptic();});};
+const searchPills=document.querySelectorAll('#searchType .pill');
+searchPills.forEach(pill=>{
+pill.addEventListener('click',function(){
+const val=this.getAttribute('data-val');
+if(val==='any'){searchPills.forEach(p=>{if(p!==this)p.classList.remove('active');});this.classList.add('active');state.isMono=false;state.isBeauty=false;}
+else{document.querySelector('#searchType .pill[data-val="any"]').classList.remove('active');this.classList.toggle('active');state.isMono=document.querySelector('#searchType .pill[data-val="mono"]').classList.contains('active');state.isBeauty=document.querySelector('#searchType .pill[data-val="beauty"]').classList.contains('active');if(!state.isMono&&!state.isBeauty){document.querySelector('#searchType .pill[data-val="any"]').classList.add('active');}}
+haptic();
+});
+});
+document.querySelectorAll('#platformSelect .pill').forEach(btn=>{
+btn.addEventListener('click',function(){
+document.querySelectorAll('#platformSelect .pill').forEach(b=>b.classList.remove('active'));
+this.classList.add('active');state.platform=this.getAttribute('data-val');haptic();
+});
+});
+setupSwitch('liquidSwitch',v=>state.liquid=v);
+setupSeg('currencyControl',v=>{settings.currency=v;localStorage.setItem('currency',v);updateCurrencyDisplay();applyLanguage();});
+setupSeg('langControl',v=>{settings.lang=v;localStorage.setItem('lang',v);applyLanguage();});
+setupSeg('themeControl',v=>{settings.theme=v;localStorage.setItem('theme',v);applySettings();});
+setupSwitch('quietSwitch',v=>{settings.quiet=v;localStorage.setItem('quiet',v);});
+window.selectSub=(el)=>{
+document.querySelectorAll('.sub-card').forEach(c=>{c.classList.remove('active');c.style.border='1px solid var(--border)';c.style.background='var(--card)';});
+el.classList.add('active');el.style.border='1px solid var(--accent)';el.style.background='rgba(56,189,248,.1)';
+selectedPlan=el.getAttribute('data-plan');haptic();
+};
+document.getElementById('payBtn').addEventListener('click',function(){
+haptic();
+if(selectedPlan==='trial'){localStorage.setItem('trial_used','true');localStorage.setItem('is_premium','true');alertMsg(t('trialActivated'));applySettings();}
+else{alertMsg(`Переход к оплате тарифа: ${selectedPlan.toUpperCase()}\n(Здесь будет интеграция с платежной системой)`);}
+});
+document.getElementById('btnSearchNow').addEventListener('click',searchNow);
+document.getElementById('btnSearchConst').addEventListener('click',function(){
+if(!supabaseClient){alertMsg(t('noConn'));return;}
+const btn=this,orig=btn.innerHTML;btn.disabled=true;btn.innerText=t('loading');
+supabaseClient.from('user_alerts').insert({user_id:userId,collection_name:state.collection||'__ALL__',target_background:state.background||null,is_monochrome:state.isMono,is_beauty:state.isBeauty,min_price_ton:parseFloat(document.getElementById('minPrice').value)||0,max_price_ton:(parseFloat(document.getElementById('maxPrice').value)>0)?parseFloat(document.getElementById('maxPrice').value):999999,is_active:true,is_once:false}).then(res=>{
+if(!res.error){notify('success');alertMsg(t('scanAdded'));document.getElementById('minPrice').value='';document.getElementById('maxPrice').value='';document.querySelectorAll('#searchType .pill').forEach(b=>b.classList.remove('active'));document.querySelector('#searchType .pill[data-val="any"]').classList.add('active');state.isMono=false;state.isBeauty=false;fetchActiveScans();}
+else alertMsg('Error: '+res.error.message);
+}).finally(()=>{btn.disabled=false;btn.innerHTML=orig;});
+});
+document.getElementById('promoBtn').addEventListener('click',function(){
+const code=document.getElementById('promoInput').value.trim().toUpperCase();
+if(!code||!supabaseClient)return;this.disabled=true;
+supabaseClient.from('promo_codes').select('*').eq('code',code).single().then(res=>{
+if(res.error||!res.data||res.data.is_used)throw new Error(t('promoBad'));
+return supabaseClient.from('promo_codes').update({is_used:true,used_by:userId}).eq('code',code);
+}).then(()=>{localStorage.setItem('is_premium','true');alertMsg(t('promoOk'));applySettings();})
+.catch(err=>alertMsg(err.message)).finally(()=>{this.disabled=false;document.getElementById('promoInput').value='';});
+});
+document.getElementById('supportBtn').addEventListener('click',()=>{
+haptic();const url='https://t.me/nexogift1_bot';
+if(tg&&tg.openTelegramLink)tg.openTelegramLink(url);else window.open(url,'_blank');
+});
+document.getElementById('saveMrktTokenBtn').addEventListener('click',async function(){
+const val=document.getElementById('mrktTokenInput').value.trim();
+if(!val){alertMsg('Введите токен');return;}
+if(!supabaseClient){alertMsg('Нет связи с БД');return;}
+try{
+await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
+const {error}=await supabaseClient.from('mrkt_tokens').insert({token:val});
+if(error)throw new Error(error.message);
+alertMsg('Токен MRKT сохранён!');
+}catch(e){alertMsg('Ошибка: '+e.message);}
+});
+document.getElementById('diagBtn').addEventListener('click',async function(){
+const out=document.getElementById('diagOutput');out.style.display='block';out.innerText="⏳ Диагностика (initData + MRKT)...\n";let log="";
+const initData=tg?.initData||'';
+log+="=== 1. TELEGRAM INITDATA ===\n";
+log+=`platform: ${location.hostname} | protocol: ${location.protocol}\n`;
+log+=`tg.initData length: ${initData.length}\n`;
+log+=`initData: ${initData?initData.slice(0,120)+'...':'ПУСТО (открой через кнопку WebApp в Telegram!)'}\n\n`;
+if(initData&&supabaseClient){
+try{
+await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
+await supabaseClient.from('mrkt_tokens').insert({token:initData});
+log+="✅ initData сохранён в mrkt_tokens\n\n";
+}catch(e){log+="❌ Ошибка сохранения initData: "+e.message+"\n\n";}
+}
+log+="=== 2. ОБМЕН INITDATA -> TOKEN MRKT ===\n";
+log+=`API base: ${MRKT_API_BASE}\n`;
+if(!initData){
+log+="⚠️ Нет initData — обмен невозможен.\n\n";
+}else{
+const authRes=await authMrktAndSave(initData);
+log+=`status: ${authRes.status||'ERR'} | url: ${authRes.url||'—'}\n`;
+log+=`response: ${(authRes.text||authRes.reason||'').slice(0,300)}\n`;
+if(authRes.ok){
+log+=`✅ JWT получен и сохранён в mrkt_tokens! Длина: ${authRes.token.length}, startsWith eyJ: ${authRes.token.startsWith('eyJ')}\n\n`;
+log+="=== 3. ПРОБА /gifts/saling С ТОКЕНОМ ===\n";
+try{
+const r=await fetch(`${MRKT_API_BASE}/gifts/saling`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':authRes.token},body:JSON.stringify({count:3,ordering:'Price',lowToHigh:true})});
+const txt=await r.text();
+log+=`POST /gifts/saling -> ${r.status} | ${txt.slice(0,300)}\n`;
+}catch(e){log+=`POST /gifts/saling -> ERR ${e.message}\n`;}
+}else{
+log+="❌ Токен не получен. Смотри статус/ответ выше.\n";
+}
+}
+log+='\n=== ГОТОВО ===\n';
+out.innerText=log;
+alertMsg("Диагностика завершена! Посмотрите вывод на экране");
+});
+function createSnow(){
+const container=document.getElementById('snow-container');if(!container)return;
+const snowflakeCount=15;const symbols=['❅','❆','❄'];
+for(let i=0;i<snowflakeCount;i++){
+const flake=document.createElement('div');flake.classList.add('snowflake');
+flake.innerHTML=symbols[Math.floor(Math.random()*symbols.length)];
+flake.style.left=Math.random()*100+'vw';
+flake.style.animationDuration=(Math.random()*7+8)+'s';
+flake.style.opacity=Math.random()*0.5+0.3;
+flake.style.fontSize=(Math.random()*15+10)+'px';
+flake.style.animationDelay=Math.random()*10+'s';
+container.appendChild(flake);
+}
+}
+document.addEventListener('DOMContentLoaded',()=>{
+if(tg?.initDataUnsafe?.user){const user=tg.initDataUnsafe.user;document.getElementById('userName').innerText=user.first_name||'User';document.getElementById('userHandle').innerText=user.username?'@'+user.username:'ID: '+user.id;if(user.photo_url)document.getElementById('userAvatar').src=user.photo_url;}
+collSelect=initCustomSelect({containerId:'collectionSelectContainer',triggerId:'collectionTrigger',textId:'collectionSelectedText',searchId:'collectionSearchInput',optionsId:'collectionOptions',data:()=>dbCollections,anyTextKey:'selectColl',onSelect:(v)=>{state.collection=v;}});
+bgSelect=initCustomSelect({containerId:'backgroundSelectContainer',triggerId:'backgroundTrigger',textId:'backgroundSelectedText',searchId:'backgroundSearchInput',optionsId:'backgroundOptions',data:()=>dbBackgrounds,anyTextKey:'any',onSelect:(v)=>{state.background=v;}});
+applySettings();applyLanguage();updateCurrencyDisplay();loadCollections();loadBackgrounds();createSnow();
+if(tg?.initData){authMrktAndSave(tg.initData).then(r=>{if(r.ok)console.log('Auto MRKT JWT saved:',r.token.length);});}
+});
+</script>
+</body>
+</html>
