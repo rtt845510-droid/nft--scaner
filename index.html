@@ -289,8 +289,7 @@ try{if(window.supabase?.createClient)supabaseClient=window.supabase.createClient
 const tg=window.Telegram?.WebApp;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 const userId=tg?.initDataUnsafe?.user?.id?.toString()||'8569671656';
-const USE_NETLIFY_PROXY=location.protocol==='https:'&&!location.hostname.includes('telegram');
-const MRKT_API_BASE=USE_NETLIFY_PROXY?'/mrkt-api/v1':'https://api.tgmrkt.io/api/v1';
+const MRKT_API_BASE='/mrkt-api/v1';
 const RATES={TON:1,RUB:62,USD:0.75,Stars:35};
 const SUB_PRICES={RUB:{week:100,month:250,life:450},TON:{week:1.6,month:4,life:7},USD:{week:1,month:3,life:5},Stars:{week:60,month:150,life:270}};
 const OLD_PRICES={RUB:{week:150,month:400,life:700},TON:{week:3,month:7,life:12},USD:{week:2,month:5,life:9},Stars:{week:100,month:300,life:500}};
@@ -416,29 +415,35 @@ if(!stillActive||attempts>=24){clearInterval(searchPollTimer);searchPollTimer=nu
 },15000);
 }
 async function authMrktAndSave(initData){
-if(!initData||!supabaseClient)return{ok:false,reason:'no initData'};
-const endpoints=[`${MRKT_API_BASE}/auth`,`${MRKT_API_BASE}/auth/telegram`,'https://api.tgmrkt.io/api/v1/auth','https://api.tgmrkt.io/api/v1/auth/telegram'];
-const bodies=[{data:initData},{initData:initData}];
-let last={status:0,text:'none'};
-for(const url of endpoints){
+if(!initData||!supabaseClient)return{ok:false,tried:[],reason:'no initData'};
+const bases=['/mrkt-api/v1','/mrkt-api','https://api.tgmrkt.io/api/v1'];
+const bodies=[{data:initData},{initData:initData},{init_data:initData}];
+const tried=[];
+for(const base of bases){
+for(const suffix of ['/auth','/auth/telegram']){
+const url=base+suffix;
 for(const body of bodies){
 try{
 const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/plain, */*'},body:JSON.stringify(body)});
 const txt=await r.text();
-last={status:r.status,text:txt,url,bodyKeys:Object.keys(body)};
+const rec={url,bodyKeys:Object.keys(body),status:r.status,text:txt.slice(0,220)};
+tried.push(rec);
 if(r.ok){
 let j;try{j=JSON.parse(txt);}catch(e){continue;}
 const token=j.token||j.accessToken||j.access_token||j.jwt||(j.data&&(j.data.token||j.data.accessToken||j.data.jwt));
 if(token){
 await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
 await supabaseClient.from('mrkt_tokens').insert({token});
-return{ok:true,token,status:r.status,text:txt,url};
+return{ok:true,token,status:r.status,text:txt,url,tried};
 }
 }
-}catch(e){last={status:0,text:e.message,url};}
+}catch(e){
+tried.push({url,bodyKeys:Object.keys(body),status:'ERR',text:e.message});
 }
 }
-return{ok:false,...last};
+}
+}
+return{ok:false,tried};
 }
 async function searchNow(){
 if(!supabaseClient){alertMsg(t('noConn'));return;}
@@ -542,7 +547,7 @@ const initData=tg?.initData||'';
 log+="=== 1. TELEGRAM INITDATA ===\n";
 log+=`platform: ${location.hostname} | protocol: ${location.protocol}\n`;
 log+=`tg.initData length: ${initData.length}\n`;
-log+=`initData: ${initData?initData.slice(0,120)+'...':'ПУСТО (открой через кнопку WebApp в Telegram!)'}\n\n`;
+log+=`initData: ${initData?initData.slice(0,80)+'...':'ПУСТО (открой через кнопку WebApp в Telegram!)'}\n\n`;
 if(initData&&supabaseClient){
 try{
 await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
@@ -551,23 +556,23 @@ log+="✅ initData сохранён в mrkt_tokens\n\n";
 }catch(e){log+="❌ Ошибка сохранения initData: "+e.message+"\n\n";}
 }
 log+="=== 2. ОБМЕН INITDATA -> TOKEN MRKT ===\n";
-log+=`API base: ${MRKT_API_BASE}\n`;
 if(!initData){
 log+="⚠️ Нет initData — обмен невозможен.\n\n";
 }else{
 const authRes=await authMrktAndSave(initData);
-log+=`status: ${authRes.status||'ERR'} | url: ${authRes.url||'—'}\n`;
-log+=`response: ${(authRes.text||authRes.reason||'').slice(0,300)}\n`;
+for(const tr of (authRes.tried||[])){
+log+=`• ${tr.url} [${tr.bodyKeys.join(',')}] -> ${tr.status} | ${String(tr.text||'').replace(/\n/g,' ')}\n`;
+}
 if(authRes.ok){
-log+=`✅ JWT получен и сохранён в mrkt_tokens! Длина: ${authRes.token.length}, startsWith eyJ: ${authRes.token.startsWith('eyJ')}\n\n`;
+log+=`\n✅ JWT получен и сохранён! Длина: ${authRes.token.length}, startsWith eyJ: ${authRes.token.startsWith('eyJ')}\n\n`;
 log+="=== 3. ПРОБА /gifts/saling С ТОКЕНОМ ===\n";
 try{
 const r=await fetch(`${MRKT_API_BASE}/gifts/saling`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':authRes.token},body:JSON.stringify({count:3,ordering:'Price',lowToHigh:true})});
 const txt=await r.text();
-log+=`POST /gifts/saling -> ${r.status} | ${txt.slice(0,300)}\n`;
+log+=`POST ${MRKT_API_BASE}/gifts/saling -> ${r.status} | ${txt.slice(0,300)}\n`;
 }catch(e){log+=`POST /gifts/saling -> ERR ${e.message}\n`;}
 }else{
-log+="❌ Токен не получен. Смотри статус/ответ выше.\n";
+log+="\n❌ Токен не получен. Смотри статусы попыток выше.\n";
 }
 }
 log+='\n=== ГОТОВО ===\n';
