@@ -417,7 +417,7 @@ if(!stillActive||attempts>=24){clearInterval(searchPollTimer);searchPollTimer=nu
 }
 async function authMrktAndSave(initData){
 if(!initData||!supabaseClient)return{ok:false,reason:'no initData'};
-const endpoints=[`${MRKT_API_BASE}/auth`,'https://api.tgmrkt.io/api/v1/auth'];
+const endpoints=[`${MRKT_API_BASE}/auth`,`${MRKT_API_BASE}/auth/telegram`,'https://api.tgmrkt.io/api/v1/auth','https://api.tgmrkt.io/api/v1/auth/telegram'];
 const bodies=[{data:initData},{initData:initData}];
 let last={status:0,text:'none'};
 for(const url of endpoints){
