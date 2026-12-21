@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>NFT Scanner | New Year Vibe</title>
+<title>NEXO | NFT Portal</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -66,8 +66,8 @@ label{display:block;font-size:12px;color:var(--hint);margin-bottom:8px;font-weig
 .dropdown-empty{padding:20px;text-align:center;color:var(--hint);font-size:14px}
 .price-inputs{display:flex;gap:12px}
 .price-inputs>div{flex:1}
-input[type="number"],input[type="text"],textarea{width:100%;padding:16px;background:var(--input-bg);border:1px solid var(--border);border-radius:14px;color:var(--text);font-size:15px;font-weight:500;outline:none;transition:.2s}
-input:focus,textarea:focus{border-color:var(--accent);background:var(--card);box-shadow:0 0 15px rgba(56,189,248,.1)}
+input[type="number"],input[type="text"]{width:100%;padding:16px;background:var(--input-bg);border:1px solid var(--border);border-radius:14px;color:var(--text);font-size:15px;font-weight:500;outline:none;transition:.2s}
+input:focus{border-color:var(--accent);background:var(--card);box-shadow:0 0 15px rgba(56,189,248,.1)}
 .action-buttons{display:flex;gap:12px;margin-top:24px}
 .btn-primary{flex:1;padding:18px;background:var(--accent-grad);color:#fff;border:none;border-radius:16px;font-size:16px;font-weight:700;cursor:pointer;transition:.2s;box-shadow:0 6px 25px rgba(56,189,248,.4);position:relative;overflow:hidden}
 .btn-primary:active{transform:scale(.95);box-shadow:0 2px 10px rgba(56,189,248,.3)}
@@ -163,7 +163,7 @@ input:focus,textarea:focus{border-color:var(--accent);background:var(--card);box
 </div>
 <label data-i18n="platforms">🏛️ Площадки</label>
 <div class="pills-container" id="platformSelect">
-<div class="pill active" data-val="mrkt">MRKT</div>
+<div class="pill active" data-val="portal">Portal</div>
 </div>
 <div class="action-buttons">
 <button class="btn-primary" id="btnSearchNow" data-i18n="findNow">Найти сейчас</button>
@@ -266,12 +266,9 @@ input:focus,textarea:focus{border-color:var(--accent);background:var(--card);box
 <div style="font-size:14px;color:var(--hint);margin-bottom:20px;line-height:1.5;">Возникли вопросы или проблемы с оплатой?<br>Напишите нам!</div>
 <button id="supportBtn" class="btn-primary" style="width:100%;background:var(--green);color:#000;box-shadow:0 4px 15px rgba(16,185,129,.3);">Написать в поддержку</button>
 </div>
-<h2 data-i18n="diagnostics">🛠️ Диагностика и токен MRKT</h2>
+<h2 data-i18n="diagnostics">🛠️ Диагностика</h2>
 <div class="card" style="padding:16px;">
-<label>MRKT токен / JWT (вручную)</label>
-<input type="text" id="mrktTokenInput" placeholder="Вставьте сюда MRKT токен (eyJ... или Authorization)" style="margin-bottom:10px;">
-<button id="saveMrktTokenBtn" class="btn-primary" style="width:100%;margin-bottom:10px;background:var(--accent-grad);">Сохранить токен MRKT</button>
-<button id="diagBtn" class="btn-primary" style="width:100%;margin-bottom:10px;background:var(--card);border:1px solid var(--border);color:var(--text);box-shadow:none;">Запустить диагностику (initData + MRKT)</button>
+<button id="diagBtn" class="btn-primary" style="width:100%;margin-bottom:10px;background:var(--card);border:1px solid var(--border);color:var(--text);box-shadow:none;">Запустить диагностику БД</button>
 <pre id="diagOutput"></pre>
 </div>
 </div>
@@ -284,13 +281,12 @@ input:focus,textarea:focus{border-color:var(--accent);background:var(--card);box
 <script>
 const SUPABASE_URL='https://lvcfnqnvocknwibyqykc.supabase.co';
 const SUPABASE_KEY='sb_publishable_yI5cZmIvnRqowT0qFwV5Bg_-k2AQUBn';
+const PORTAL_URL='https://t.me/portals';
 let supabaseClient=null;
 try{if(window.supabase?.createClient)supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);}catch(e){}
 const tg=window.Telegram?.WebApp;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 const userId=tg?.initDataUnsafe?.user?.id?.toString()||'8569671656';
-const MRKT_DIRECT_BASE='https://api.tgmrkt.io/api/v1';
-const MRKT_PROXY_BASE='/mrkt-api';
 const RATES={TON:1,RUB:62,USD:0.75,Stars:35};
 const SUB_PRICES={RUB:{week:100,month:250,life:450},TON:{week:1.6,month:4,life:7},USD:{week:1,month:3,life:5},Stars:{week:60,month:150,life:270}};
 const OLD_PRICES={RUB:{week:150,month:400,life:700},TON:{week:3,month:7,life:12},USD:{week:2,month:5,life:9},Stars:{week:100,month:300,life:500}};
@@ -371,7 +367,7 @@ let styleText='любой стиль';if(scan.is_monochrome&&scan.is_beauty)styl
 let priceText='без лимита';if(scan.max_price_ton>0&&scan.max_price_ton<999999)priceText=`до ${scan.max_price_ton} TON`;if(scan.min_price_ton>0&&scan.max_price_ton>0&&scan.max_price_ton<999999)priceText=`${scan.min_price_ton} - ${scan.max_price_ton} TON`;
 const descText=`быстрый флип • ${styleText} • ликвидные • маржа от 5% • ${priceText}`;
 const titleText=(!scan.collection_name||scan.collection_name==='__ALL__'||scan.collection_name==='Любой')?'Любой подарок':scan.collection_name;
-const tagsHtml=`<div class="search-tags"><span class="market-tag">MRKT</span></div>`;
+const tagsHtml=`<div class="search-tags"><span class="market-tag">Portal</span></div>`;
 const el=document.createElement('div');el.className='search-card';
 el.innerHTML=`<div class="search-info"><div class="search-title">${titleText}</div><div class="search-desc">${descText}</div>${tagsHtml}</div><div class="search-controls"><div class="switch ${scan.is_active?'on':''}" onclick="toggleScan('${scan.id}', this)"></div><div class="search-delete" onclick="deleteScan('${scan.id}', this)">Удалить</div></div>`;
 container.appendChild(el);
@@ -385,24 +381,24 @@ async function loadFindings(){
 const container=document.getElementById('findingsContainer');if(!container||!supabaseClient)return;
 container.innerHTML=`<div style="text-align:center;padding:20px;color:var(--hint);">${t('loading')}</div>`;
 const {data,error}=await supabaseClient.from('findings').select('*').eq('user_id',userId).order('created_at',{ascending:false}).limit(30);
-if(error||!data||data.length===0){container.innerHTML=`<div class="empty-state"><div style="font-size:50px;margin-bottom:16px;">🔎</div><div style="font-weight:700;color:var(--text);font-size:18px;">Подарок не найден</div><div style="font-size:14px;margin-top:6px;">Пока нет подходящих лотов. Бот продолжает искать.</div></div>`;return;}
+if(error||!data||data.length===0){container.innerHTML=`<div class="empty-state"><div style="font-size:50px;margin-bottom:16px;">🔎</div><div style="font-weight:700;color:var(--text);font-size:18px;">Подарок не найден</div><div style="font-size:14px;margin-top:6px;">Пока нет подходящих лотов. Portal подключим после запуска монетизации.</div></div>`;return;}
 container.innerHTML='';
 data.forEach(f=>{
 const colTitle=(!f.collection_name||f.collection_name==='__ALL__'||f.collection_name==='Любой')?'Любой подарок':f.collection_name;
 if(f.item_id==='NOT_FOUND'||f.beauty_type==='NOT_FOUND'){
 const el=document.createElement('div');el.className='finding-card';
-el.innerHTML=`<div class="finding-img">🔎</div><div class="finding-info"><div class="finding-title">Подарок не найден</div><div class="finding-desc">Запрос: ${colTitle}${f.background?' • Фон: '+f.background:''}${f.is_monochrome?' • Монохром':''}</div><div class="finding-bottom"><div class="finding-price" style="color:var(--hint);font-size:13px;">MRKT: подходящих лотов нет</div><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div>`;
+el.innerHTML=`<div class="finding-img">🔎</div><div class="finding-info"><div class="finding-title">Подарок не найден</div><div class="finding-desc">Запрос: ${colTitle}${f.background?' • Фон: '+f.background:''}${f.is_monochrome?' • Монохром':''}</div><div class="finding-bottom"><div class="finding-price" style="color:var(--hint);font-size:13px;">Portal: подходящих лотов нет</div><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div>`;
 container.appendChild(el);return;
 }
 const tags=[];if(f.is_monochrome)tags.push('MONO');if(f.beauty_type)tags.push(f.beauty_type);
 const tagsHtml=tags.map(tag=>`<span class="finding-tag">${tag}</span>`).join(' ');
-let itemUrl=f.item_url||f.item_address||'';
-if(!itemUrl||itemUrl==='demo'||itemUrl.includes('getgems.io')){itemUrl=f.item_id?`https://t.me/mrkt/app?startapp=gift_${f.item_id}`:'https://t.me/mrkt/app';}
+let itemUrl=f.item_url||f.item_address||PORTAL_URL;
+if(!itemUrl||itemUrl==='demo'||itemUrl.includes('mrkt')||itemUrl.includes('getgems.io')){itemUrl=PORTAL_URL;}
 const el=document.createElement('div');el.className='finding-card';
-el.innerHTML=`<div class="finding-img">🎁</div><div class="finding-info"><div class="finding-title">${colTitle} #${f.item_id} ${tagsHtml}</div><div class="finding-desc">${f.background?'Фон: '+f.background:'Любой фон'}</div><div class="finding-bottom"><div class="finding-price">💎 ${formatPrice(f.price_ton)} ${settings.currency}</div><div style="display:flex;align-items:center;gap:10px;"><a class="finding-link" href="${itemUrl}" target="_blank">Купить →</a><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div></div>`;
+el.innerHTML=`<div class="finding-img">🎁</div><div class="finding-info"><div class="finding-title">${colTitle} #${f.item_id} ${tagsHtml}</div><div class="finding-desc">${f.background?'Фон: '+f.background:'Любой фон'}</div><div class="finding-bottom"><div class="finding-price">💎 ${formatPrice(f.price_ton)} ${settings.currency}</div><div style="display:flex;align-items:center;gap:10px;"><a class="finding-link" href="${itemUrl}" target="_blank">Открыть Portal →</a><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div></div>`;
 container.appendChild(el);
 });
-  }let searchPollTimer=null;
+                                                                                                                                                                                                                       }let searchPollTimer=null;
 function startSearchPolling(){
 if(searchPollTimer)clearInterval(searchPollTimer);
 let attempts=0;
@@ -415,17 +411,6 @@ if(!stillActive||attempts>=24){clearInterval(searchPollTimer);searchPollTimer=nu
 }catch(e){}
 },15000);
 }
-async function saveInitDataOnly(initData){
-if(!initData||!supabaseClient)return false;
-try{
-await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
-await supabaseClient.from('mrkt_tokens').insert({token:initData});
-return true;
-}catch(e){
-console.warn('saveInitDataOnly error:',e.message);
-return false;
-}
-}
 async function searchNow(){
 if(!supabaseClient){alertMsg(t('noConn'));return;}
 const btn=document.getElementById('btnSearchNow');const orig=btn.innerText;
@@ -436,9 +421,8 @@ const maxVal=parseFloat(document.getElementById('maxPrice').value);
 const maxPrice=(maxVal>0)?maxVal:999999;
 const {error}=await supabaseClient.from('user_alerts').insert({user_id:userId,collection_name:state.collection||'__ALL__',target_background:state.background||null,is_monochrome:state.isMono,is_beauty:state.isBeauty,min_price_ton:minVal,max_price_ton:maxPrice,is_active:true,is_once:true});
 if(error)throw new Error(error.message);
-if(tg?.initData){await saveInitDataOnly(tg.initData);}
 notify('success');
-document.getElementById('findingsContainer').innerHTML=`<div class="empty-state"><div style="font-size:40px;margin-bottom:12px;">⏳</div><div style="font-weight:700;color:var(--text);font-size:16px;">Запрос отправлен боту</div><div style="font-size:13px;margin-top:4px;">Бот проверит MRKT (обычно 5–15 минут) и пришлёт результат сюда и в Telegram</div></div>`;
+document.getElementById('findingsContainer').innerHTML=`<div class="empty-state"><div style="font-size:40px;margin-bottom:12px;">⏳</div><div style="font-weight:700;color:var(--text);font-size:16px;">Запрос сохранён</div><div style="font-size:13px;margin-top:4px;">После запуска монетизации бот подключит Portal и начнёт присылать находки</div></div>`;
 document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.getAttribute('data-tab')==='best'));
 document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
 document.getElementById('tab-best').classList.add('active');
@@ -490,9 +474,8 @@ if(selectedPlan==='trial'){localStorage.setItem('trial_used','true');localStorag
 else{alertMsg(`Переход к оплате тарифа: ${selectedPlan.toUpperCase()}\n(Здесь будет интеграция с платежной системой)`);}
 });
 document.getElementById('btnSearchNow').addEventListener('click',searchNow);
-document.getElementById('btnSearchConst').addEventListener('click',async function(){
+document.getElementById('btnSearchConst').addEventListener('click',function(){
 if(!supabaseClient){alertMsg(t('noConn'));return;}
-if(tg?.initData){await saveInitDataOnly(tg.initData);}
 const btn=this,orig=btn.innerHTML;btn.disabled=true;btn.innerText=t('loading');
 supabaseClient.from('user_alerts').insert({user_id:userId,collection_name:state.collection||'__ALL__',target_background:state.background||null,is_monochrome:state.isMono,is_beauty:state.isBeauty,min_price_ton:parseFloat(document.getElementById('minPrice').value)||0,max_price_ton:(parseFloat(document.getElementById('maxPrice').value)>0)?parseFloat(document.getElementById('maxPrice').value):999999,is_active:true,is_once:false}).then(res=>{
 if(!res.error){notify('success');alertMsg(t('scanAdded'));document.getElementById('minPrice').value='';document.getElementById('maxPrice').value='';document.querySelectorAll('#searchType .pill').forEach(b=>b.classList.remove('active'));document.querySelector('#searchType .pill[data-val="any"]').classList.add('active');state.isMono=false;state.isBeauty=false;fetchActiveScans();}
@@ -512,52 +495,31 @@ document.getElementById('supportBtn').addEventListener('click',()=>{
 haptic();const url='https://t.me/nexogift1_bot';
 if(tg&&tg.openTelegramLink)tg.openTelegramLink(url);else window.open(url,'_blank');
 });
-document.getElementById('saveMrktTokenBtn').addEventListener('click',async function(){
-const val=document.getElementById('mrktTokenInput').value.trim();
-if(!val){alertMsg('Введите токен');return;}
-if(!supabaseClient){alertMsg('Нет связи с БД');return;}
-try{
-await supabaseClient.from('mrkt_tokens').delete().neq('id','00000000-0000-0000-0000-000000000000');
-const {error}=await supabaseClient.from('mrkt_tokens').insert({token:val});
-if(error)throw new Error(error.message);
-alertMsg('Токен MRKT сохранён!');
-}catch(e){alertMsg('Ошибка: '+e.message);}
-});
 document.getElementById('diagBtn').addEventListener('click',async function(){
-const out=document.getElementById('diagOutput');out.style.display='block';out.innerText="⏳ Диагностика...\n";let log="";
-const initData=tg?.initData||'';
-log+="=== 1. TELEGRAM INITDATA ===\n";
-log+=`platform: ${location.hostname} | protocol: ${location.protocol}\n`;
-log+=`tg.initData length: ${initData.length}\n\n`;
-
-if(!initData){
-log+="❌ initData пуст — открой приложение через кнопку в Telegram!\n";
-} else {
-const saved=await saveInitDataOnly(initData);
-log+=saved?"✅ Свежий initData сохранён в mrkt_tokens\n\n":"❌ Не удалось сохранить initData\n\n";
+const out=document.getElementById('diagOutput');out.style.display='block';out.innerText="⏳ Диагностика БД...\n";let log="";
+log+="=== 1. СИСТЕМА ===\n";
+log+=`Telegram WebApp: ${tg?'Да':'Нет'}\n`;
+log+=`userId: ${userId}\n`;
+log+=`Supabase: ${supabaseClient?'OK':'НЕТ'}\n`;
+log+=`Площадка: Portal (${PORTAL_URL})\n\n`;
+if(!supabaseClient){out.innerText=log+"❌ Supabase не инициализирован.";return;}
+log+="=== 2. ТАБЛИЦЫ ===\n";
+for(const tbl of ['collections','backgrounds','user_alerts','promo_codes','findings']){
+try{
+const {error,count}=await supabaseClient.from(tbl).select('*',{count:'exact'}).limit(1);
+if(error)log+=`❌ ${tbl}: ${error.message}\n`;
+else log+=`✅ ${tbl}: строк ${count}\n`;
+}catch(e){log+=`💥 ${tbl}: ${e.message}\n`;}
 }
-
-log+="=== 2. ТЕКУЩИЙ ТОКЕН В MRKT_TOKENS ===\n";
+log+='\n=== 3. АКТИВНЫЕ ЗАПРОСЫ ===\n';
 try{
-const {data,error}=await supabaseClient.from('mrkt_tokens').select('token,created_at').order('created_at',{ascending:false}).limit(1);
+const {data,error}=await supabaseClient.from('user_alerts').select('*').eq('user_id',userId).eq('is_active',true);
 if(error)throw new Error(error.message);
-if(data&&data.length){
-const tok=data[0].token;
-log+=`Длина: ${tok.length} | JWT (eyJ...): ${tok.startsWith('eyJ')} | дата: ${data[0].created_at}\n`;
-}else log+="⚠️ Таблица пуста\n";
-}catch(e){log+=`❌ Ошибка: ${e.message}\n`;}
-
-log+="\n=== 3. ПРОБА /gifts/saling ЧЕРЕЗ NETLIFY ПРОКСИ ===\n";
-try{
-const r=await fetch('/mrkt-api/gifts/saling',{
-method:'POST',
-headers:{'Content-Type':'application/json','Accept':'application/json'},
-body:JSON.stringify({count:3,ordering:'Price',lowToHigh:true})
-});
-const txt=await r.text();
-log+=`POST /mrkt-api/gifts/saling -> ${r.status} | ${txt.slice(0,250).replace(/\n/g,' ')}\n`;
-}catch(e){log+=`ERR: ${e.message}\n`;}
-
+log+=`Активных: ${data?data.length:0}\n`;
+(data||[]).forEach(a=>{log+=`• ${a.collection_name} | ${a.min_price_ton}-${a.max_price_ton} TON | is_once=${a.is_once}\n`;});
+}catch(e){log+=`❌ ${e.message}\n`;}
+log+='\n=== 4. СТАТУС PORTAL ===\n';
+log+="⏳ API Portal подключим после запуска монетизации.\n";
 log+='\n=== ГОТОВО ===\n';
 out.innerText=log;
 alertMsg("Диагностика завершена!");
@@ -581,7 +543,6 @@ if(tg?.initDataUnsafe?.user){const user=tg.initDataUnsafe.user;document.getEleme
 collSelect=initCustomSelect({containerId:'collectionSelectContainer',triggerId:'collectionTrigger',textId:'collectionSelectedText',searchId:'collectionSearchInput',optionsId:'collectionOptions',data:()=>dbCollections,anyTextKey:'selectColl',onSelect:(v)=>{state.collection=v;}});
 bgSelect=initCustomSelect({containerId:'backgroundSelectContainer',triggerId:'backgroundTrigger',textId:'backgroundSelectedText',searchId:'backgroundSearchInput',optionsId:'backgroundOptions',data:()=>dbBackgrounds,anyTextKey:'any',onSelect:(v)=>{state.background=v;}});
 applySettings();applyLanguage();updateCurrencyDisplay();loadCollections();loadBackgrounds();createSnow();
-if(tg?.initData){saveInitDataOnly(tg.initData).then(ok=>{if(ok)console.log('Fresh initData saved');});}
 });
 </script>
 </body>
