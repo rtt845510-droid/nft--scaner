@@ -1,4 +1,4 @@
-name: MRKT Monitor
+name: Portal Monitor
 
 on:
   schedule:
@@ -17,30 +17,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install Node deps
+      - name: Install deps
         run: |
           npm init -y
           npm install @supabase/supabase-js
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install Python deps
-        run: |
-          pip install supabase curl_cffi
-
-      - name: Get MRKT token from initData
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-        run: python get_mrkt_token.py
 
       - name: Run monitor
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          MRKT_BASE: ${{ secrets.MRKT_BASE }}
+          PORTAL_BASE: ${{ secrets.PORTAL_BASE }}
         run: node monitor.js
