@@ -289,7 +289,8 @@ try{if(window.supabase?.createClient)supabaseClient=window.supabase.createClient
 const tg=window.Telegram?.WebApp;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 const userId=tg?.initDataUnsafe?.user?.id?.toString()||'8569671656';
-const MRKT_API_BASE='/mrkt-api';
+const MRKT_DIRECT_BASE='https://api.tgmrkt.io/api/v1';
+const MRKT_PROXY_BASE='/mrkt-api';
 const RATES={TON:1,RUB:62,USD:0.75,Stars:35};
 const SUB_PRICES={RUB:{week:100,month:250,life:450},TON:{week:1.6,month:4,life:7},USD:{week:1,month:3,life:5},Stars:{week:60,month:150,life:270}};
 const OLD_PRICES={RUB:{week:150,month:400,life:700},TON:{week:3,month:7,life:12},USD:{week:2,month:5,life:9},Stars:{week:100,month:300,life:500}};
@@ -401,7 +402,7 @@ const el=document.createElement('div');el.className='finding-card';
 el.innerHTML=`<div class="finding-img">🎁</div><div class="finding-info"><div class="finding-title">${colTitle} #${f.item_id} ${tagsHtml}</div><div class="finding-desc">${f.background?'Фон: '+f.background:'Любой фон'}</div><div class="finding-bottom"><div class="finding-price">💎 ${formatPrice(f.price_ton)} ${settings.currency}</div><div style="display:flex;align-items:center;gap:10px;"><a class="finding-link" href="${itemUrl}" target="_blank">Купить →</a><span class="search-delete" onclick="deleteFinding('${f.id}', this)">Удалить</span></div></div></div>`;
 container.appendChild(el);
 });
-  }let searchPollTimer=null;
+                                                                                                                                                                                                                                                                                                                   }let searchPollTimer=null;
 function startSearchPolling(){
 if(searchPollTimer)clearInterval(searchPollTimer);
 let attempts=0;
@@ -416,11 +417,16 @@ if(!stillActive||attempts>=24){clearInterval(searchPollTimer);searchPollTimer=nu
 }
 async function authMrktAndSave(initData){
 if(!initData||!supabaseClient)return{ok:false,reason:'no initData'};
-const url=`${MRKT_API_BASE}/auth`;
+const url=`${MRKT_DIRECT_BASE}/auth`;
 try{
 const r=await fetch(url,{
 method:'POST',
-headers:{'Content-Type':'application/json','Accept':'application/json, text/plain, */*'},
+headers:{
+'Content-Type':'application/json',
+'Accept':'application/json, text/plain, */*',
+'Origin':'https://cdn.tgmrkt.io',
+'Referer':'https://cdn.tgmrkt.io/'
+},
 body:JSON.stringify({data:initData})
 });
 const txt=await r.text();
@@ -540,23 +546,23 @@ log+=`platform: ${location.hostname} | protocol: ${location.protocol}\n`;
 log+=`tg.initData length: ${initData.length}\n`;
 log+=`initData: ${initData?initData.slice(0,80)+'...':'ПУСТО (открой через кнопку WebApp в Telegram!)'}\n\n`;
 log+="=== 2. ОБМЕН INITDATA -> TOKEN MRKT ===\n";
-log+=`URL: ${MRKT_API_BASE}/auth\n`;
 if(!initData){
 log+="⚠️ Нет initData — обмен невозможен.\n\n";
 }else{
 const authRes=await authMrktAndSave(initData);
-log+=`status: ${authRes.status} | url: ${authRes.url}\n`;
+log+=`URL: ${authRes.url}\n`;
+log+=`status: ${authRes.status}\n`;
 log+=`response: ${String(authRes.text||authRes.reason||'')}\n`;
 if(authRes.ok){
 log+=`\n✅ JWT получен и сохранён! Длина: ${authRes.token.length}, startsWith eyJ: ${authRes.token.startsWith('eyJ')}\n\n`;
 log+="=== 3. ПРОБА /gifts/saling С ТОКЕНОМ ===\n";
 try{
-const r=await fetch(`${MRKT_API_BASE}/gifts/saling`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':authRes.token},body:JSON.stringify({count:3,ordering:'Price',lowToHigh:true})});
+const r=await fetch(`${MRKT_DIRECT_BASE}/gifts/saling`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Origin':'https://cdn.tgmrkt.io','Referer':'https://cdn.tgmrkt.io/','Authorization':authRes.token},body:JSON.stringify({count:3,ordering:'Price',lowToHigh:true})});
 const txt=await r.text();
-log+=`POST ${MRKT_API_BASE}/gifts/saling -> ${r.status} | ${txt.slice(0,300)}\n`;
+log+=`POST ${MRKT_DIRECT_BASE}/gifts/saling -> ${r.status} | ${txt.slice(0,300)}\n`;
 }catch(e){log+=`POST /gifts/saling -> ERR ${e.message}\n`;}
 }else{
-log+="\n❌ Токен не получен. Смотри статус/ответ выше.\n";
+log+="\n❌ Токен не получен. Причина: "+(authRes.text||authRes.reason||'')+"\n";
 }
 }
 log+='\n=== ГОТОВО ===\n';
