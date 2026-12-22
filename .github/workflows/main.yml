@@ -19,7 +19,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          pip install supabase aiohttp portalsmp aportalsmp
+          pip install supabase aiohttp faportalsmp
 
       - name: Run monitor
         env:
