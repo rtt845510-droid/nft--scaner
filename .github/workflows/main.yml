@@ -12,20 +12,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          node-version: '22'
+          python-version: '3.11'
 
-      - name: Install deps
+      - name: Install Python deps
         run: |
-          npm init -y
-          npm install @supabase/supabase-js
+          pip install supabase aiohttp portalsmp aportalsmp
 
       - name: Run monitor
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          PORTAL_BASE: ${{ secrets.PORTAL_BASE }}
-        run: node monitor.js
+        run: python monitor.py
