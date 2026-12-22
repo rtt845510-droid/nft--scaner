@@ -3,11 +3,18 @@ import asyncio
 import aiohttp
 from supabase import create_client, Client
 
+# faportalsmp импортируется под тем же именем aportalsmp
 import aportalsmp as portals
+from aportalsmp import update_auth
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
 TG_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+
+# Для автообновления токена (нужны api_id, api_hash и session_string)
+TG_API_ID = os.environ.get("TG_API_ID")
+TG_API_HASH = os.environ.get("TG_API_HASH")
+TG_SESSION_STRING = os.environ.get("TG_SESSION_STRING")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -41,6 +48,30 @@ async def send_telegram_message(chat_id, text, url=None):
             if resp.status != 200:
                 print(f"TG error {chat_id}: {await resp.text()}")
 
+async def get_portal_token():
+    """Возвращает актуальный authData: сначала пробует обновить через update_auth, потом берёт из БД."""
+    if TG_API_ID and TG_API_HASH and TG_SESSION_STRING:
+        try:
+            print("Обновляем Portal authData через update_auth()...")
+            auth_data = await update_auth(
+                api_id=int(TG_API_ID),
+                api_hash=TG_API_HASH,
+                session_string=TG_SESSION_STRING,
+                session_name="portal_session"
+            )
+            supabase.table("portal_tokens").insert({"token": auth_data}).execute()
+            print(f"Portal authData обновлён (длина: {len(auth_data)})")
+            return auth_data
+        except Exception as e:
+            print(f"⚠️ Не удалось обновить authData: {e}. Пробуем взять из БД...")
+
+    res = supabase.table("portal_tokens").select("token").order("created_at", desc=True).limit(1).execute()
+    if not res.data:
+        raise RuntimeError("Нет токена Portal в таблице portal_tokens")
+    auth_data = res.data[0]["token"]
+    print(f"Portal token loaded from DB (len={len(auth_data)})")
+    return auth_data
+
 async def portal_search(alert, auth_data):
     collection = alert.get("collection_name") or ""
     bg = alert.get("target_background") or ""
@@ -57,24 +88,15 @@ async def portal_search(alert, auth_data):
     if bg:
         kwargs["backdrop"] = [bg]
 
+    # faportalsmp сам разрезолвит название "Myth Mask" в актуальный ID
     return await portals.search(**kwargs)
 
 async def main():
-    res = supabase.table("portal_tokens").select("token").order("created_at", desc=True).limit(1).execute()
-    if not res.data:
-        print("❌ Нет токена Portal в portal_tokens")
-        return
-    auth_data = res.data[0]["token"]
-    print(f"Portal token loaded (len={len(auth_data)})")
-
-    # Логируем первые 10 коллекций, чтобы понять точное название
     try:
-        cols = await portals.collections(limit=10, authData=auth_data)
-        print("Доступные коллекции (первые 10):")
-        for c in (cols if isinstance(cols, list) else getattr(cols, "items", []))[:10]:
-            print("  -", getattr(c, "name", c))
+        auth_data = await get_portal_token()
     except Exception as e:
-        print("Не удалось получить список коллекций:", e)
+        print(f"❌ {e}")
+        return
 
     alerts_res = supabase.table("user_alerts").select("*").eq("is_active", True).execute()
     if not alerts_res.data:
@@ -109,9 +131,9 @@ async def main():
             if price < min_price or price > max_price:
                 continue
             name = getattr(gift, "name", None) or item_id
-            collection_name = getattr(gift, "collection_id", None) or alert.get("collection_name") or "Any"
+            collection_name = getattr(gift, "collection_name", None) or alert.get("collection_name") or "Any"
             backdrop = getattr(gift, "backdrop", None) or alert.get("target_background")
-            number = getattr(gift, "tg_id", None)
+            number = getattr(gift, "number", None)
 
             beauty_type = get_beauty(number) if is_beauty else None
             if is_beauty and not beauty_type:
