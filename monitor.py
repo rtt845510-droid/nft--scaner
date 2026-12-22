@@ -3,10 +3,7 @@ import asyncio
 import aiohttp
 from supabase import create_client, Client
 
-try:
-    import aportalsmp as portals
-except ImportError:
-    import portalsmp as portals
+import aportalsmp as portals
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
@@ -36,15 +33,9 @@ def get_beauty(number):
 
 async def send_telegram_message(chat_id, text, url=None):
     api = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "HTML"
-    }
+    payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
     if url:
-        payload["reply_markup"] = {
-            "inline_keyboard": [[{"text": "🛒 Открыть Portal", "url": url}]]
-        }
+        payload["reply_markup"] = {"inline_keyboard": [[{"text": "🛒 Открыть Portal", "url": url}]]}
     async with aiohttp.ClientSession() as session:
         async with session.post(api, json=payload) as resp:
             if resp.status != 200:
@@ -61,16 +52,12 @@ async def portal_search(alert, auth_data):
         "min_price": min_price,
         "max_price": max_price,
         "limit": 20,
-        "authData": auth_data
+        "authData": auth_data,
     }
     if bg:
         kwargs["backdrop"] = [bg]
 
-    if hasattr(portals, "search"):
-        return await portals.search(**kwargs)
-    if hasattr(portals, "search_gifts"):
-        return await portals.search_gifts(**kwargs)
-    raise RuntimeError("В установленной библиотеке portals нет метода search/search_gifts")
+    return await portals.search(**kwargs)
 
 async def main():
     res = supabase.table("portal_tokens").select("token").order("created_at", desc=True).limit(1).execute()
@@ -79,6 +66,15 @@ async def main():
         return
     auth_data = res.data[0]["token"]
     print(f"Portal token loaded (len={len(auth_data)})")
+
+    # Логируем первые 10 коллекций, чтобы понять точное название
+    try:
+        cols = await portals.collections(limit=10, authData=auth_data)
+        print("Доступные коллекции (первые 10):")
+        for c in (cols if isinstance(cols, list) else getattr(cols, "items", []))[:10]:
+            print("  -", getattr(c, "name", c))
+    except Exception as e:
+        print("Не удалось получить список коллекций:", e)
 
     alerts_res = supabase.table("user_alerts").select("*").eq("is_active", True).execute()
     if not alerts_res.data:
@@ -109,15 +105,13 @@ async def main():
             item_id = str(getattr(gift, "id", "") or "")
             if not item_id:
                 continue
-
             price = float(getattr(gift, "price", 0) or 0)
             if price < min_price or price > max_price:
                 continue
-
             name = getattr(gift, "name", None) or item_id
-            collection_name = getattr(gift, "collection_name", None) or alert.get("collection_name") or "Any"
+            collection_name = getattr(gift, "collection_id", None) or alert.get("collection_name") or "Any"
             backdrop = getattr(gift, "backdrop", None) or alert.get("target_background")
-            number = getattr(gift, "number", None)
+            number = getattr(gift, "tg_id", None)
 
             beauty_type = get_beauty(number) if is_beauty else None
             if is_beauty and not beauty_type:
@@ -127,7 +121,7 @@ async def main():
             if dup.data:
                 continue
 
-            photo = getattr(gift, "photo_url", "") or getattr(gift, "image_url", "") or ""
+            photo = getattr(gift, "photo_url", "") or ""
             item_url = f"https://t.me/portals?startapp=gift_{item_id}"
 
             supabase.table("findings").insert({
@@ -152,10 +146,7 @@ async def main():
             )
             await send_telegram_message(owner_id, caption, item_url)
 
-        if is_once and found_count == 0:
-            print(f"[{owner_id}] Подарок не найден (is_once) → отключаем алерт")
-            supabase.table("user_alerts").update({"is_active": False}).eq("id", alert["id"]).execute()
-        elif is_once and found_count > 0:
+        if is_once:
             print(f"[{owner_id}] Найдено {found_count}, отключаем is_once")
             supabase.table("user_alerts").update({"is_active": False}).eq("id", alert["id"]).execute()
 
