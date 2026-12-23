@@ -982,6 +982,127 @@ async def save_finding(
 # MAIN
 # ============================================================
 
+
+async def save_finding(
+    user_id,
+    alert,
+    gift,
+    beauty_type,
+    auth_data,
+    analysis_cache,
+):
+    item_id = str(field(gift, "id", "") or "")
+
+    if not item_id:
+        print("Пропущен лот без ID.")
+        return False
+
+    if await finding_exists(user_id, item_id):
+        print("Дубликат:", item_id)
+        return False
+
+    price = safe_float(field(gift, "price"), 0)
+
+    name = readable_value(
+        first_value(gift, ("name", "title"))
+    ) or item_id
+
+    collection_name = get_collection(gift, alert)
+    number = get_number(gift)
+    model = get_model(gift)
+    backdrop = get_backdrop(gift)
+    photo = get_image_url(gift)
+
+    item_url = f"https://t.me/portals?startapp=gift_{item_id}"
+
+    print("Gift:", name)
+    print("Number:", number or "—")
+    print("Model:", model or "—")
+    print("Backdrop:", backdrop or "—")
+    print("Photo:", "YES" if photo else "NO")
+
+    try:
+        analysis = await analyze_offer(
+            gift,
+            alert,
+            auth_data,
+            analysis_cache,
+        )
+    except Exception as error:
+        print("Market analysis error:", repr(error))
+        analysis = {
+            "reliable": False,
+            "sample": 0,
+        }
+
+    payload = {
+        "user_id": str(user_id),
+        "collection_name": collection_name,
+        "item_id": item_id,
+        "price_ton": price,
+        "background": backdrop,
+        "is_monochrome": bool(alert.get("is_monochrome")),
+        "beauty_type": beauty_type,
+        "item_address": item_url,
+        "image_url": photo,
+        "item_url": item_url,
+    }
+
+    response = (
+        supabase.table("findings")
+        .insert(payload)
+        .execute()
+    )
+
+    if not response.data:
+        print("Supabase не подтвердил сохранение:", item_id)
+        return False
+
+    number_text = (
+        f"#{html.escape(str(number))}"
+        if number is not None
+        else "Не указан"
+    )
+
+    message = (
+        "🎁 <b>NEXO | Найден NFT-подарок</b>\n\n"
+        f"<b>{html.escape(str(name))}</b>\n"
+        f"Коллекция: {html.escape(str(collection_name))}\n"
+        f"Номер: <b>{number_text}</b>\n"
+        f"Модель: {html.escape(str(model or '—'))}\n"
+        f"Фон: {html.escape(str(backdrop or '—'))}\n\n"
+        f"💰 Цена покупки: <b>{price:.2f} GRAM</b>\n\n"
+        f"{analysis_text(analysis)}"
+    )
+
+    if beauty_type:
+        message += (
+            "\n\n"
+            f"✨ Особенный номер: "
+            f"<b>{html.escape(str(beauty_type))}</b>"
+        )
+
+    sent = await send_telegram(
+        user_id,
+        message,
+        item_url=item_url,
+        photo_url=photo or None,
+    )
+
+    print(
+        "Telegram notification:",
+        "sent" if sent else "failed",
+        item_id,
+    )
+
+    print("Новая находка сохранена:", item_id)
+    return True
+
+
+# ============================================================
+# MAIN
+# ============================================================
+
 async def main():
     print("\n======================================")
     print("NEXO NFT PORTAL MONITOR")
@@ -1112,3 +1233,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+                
