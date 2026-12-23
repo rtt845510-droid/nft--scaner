@@ -1,21 +1,20 @@
 
 import os
 import re
+import html
 import asyncio
 import inspect
-import html
 import importlib
 import importlib.metadata
+
 import aiohttp
-
-from supabase import create_client, Client
-
 import aportalsmp as portals
 from aportalsmp import update_auth
+from supabase import create_client
 
 
 # ============================================================
-# CONFIGURATION
+# CONFIG
 # ============================================================
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
@@ -26,26 +25,14 @@ TG_API_ID = os.environ.get("TG_API_ID")
 TG_API_HASH = os.environ.get("TG_API_HASH")
 TG_SESSION_STRING = os.environ.get("TG_SESSION_STRING")
 
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
 # ============================================================
 # HELPERS
 # ============================================================
 
-def normalize_name(value):
-    if value is None:
-        return ""
-
-    value = str(value).strip().lower()
-    value = value.replace("ё", "е")
-    value = re.sub(r"[\s_\-]+", " ", value)
-    value = re.sub(r"[^\w ]", "", value)
-
-    return value.strip()
-
-
-COLLECTION_ALIASES = {
+ALIASES = {
     "мифическая маска": "myth mask",
     "миф маска": "myth mask",
     "mythical mask": "myth mask",
@@ -54,64 +41,47 @@ COLLECTION_ALIASES = {
 }
 
 
-def get_beauty(number):
-    if number is None:
+def normalize(value):
+    value = str(value or "").lower().strip()
+    value = value.replace("ё", "е")
+    value = re.sub(r"[\s_-]+", " ", value)
+    value = re.sub(r"[^\w ]", "", value)
+    return value.strip()
+
+
+def resolve_name(name, mapping):
+    if not name or not isinstance(mapping, dict):
         return None
 
-    try:
-        n = int(number)
-    except (ValueError, TypeError):
-        return None
+    wanted = normalize(name)
+    wanted = normalize(ALIASES.get(wanted, wanted))
 
-    if n <= 0:
-        return None
-
-    s = str(n)
-
-    if n <= 100:
-        return "Elite"
-
-    if len(set(s)) == 1:
-        return "Repdigit"
-
-    if s == s[::-1]:
-        return "Palindrome"
-
-    if n <= 1000:
-        return "Special"
-
-    if n % 1000 == 0 or n % 100 == 0:
-        return "Round"
+    for key in mapping:
+        if normalize(key) == wanted:
+            return key
 
     return None
 
 
-def get_field(obj, field, default=None):
+def field(obj, name, default=None):
     if isinstance(obj, dict):
-        return obj.get(field, default)
+        return obj.get(name, default)
+    return getattr(obj, name, default)
 
-    return getattr(obj, field, default)
 
-
-def object_to_dict(obj):
+def to_dict(obj):
     if isinstance(obj, dict):
         return obj
 
-    if hasattr(obj, "toDict"):
-        try:
-            result = obj.toDict()
-            if isinstance(result, dict):
-                return result
-        except Exception:
-            pass
-
-    if hasattr(obj, "model_dump"):
-        try:
-            result = obj.model_dump()
-            if isinstance(result, dict):
-                return result
-        except Exception:
-            pass
+    for method_name in ("toDict", "model_dump", "dict"):
+        method = getattr(obj, method_name, None)
+        if callable(method):
+            try:
+                result = method()
+                if isinstance(result, dict):
+                    return result
+            except Exception:
+                pass
 
     if hasattr(obj, "__dict__"):
         try:
@@ -122,13 +92,13 @@ def object_to_dict(obj):
     return None
 
 
-def extract_collections(data):
+def extract_collection_mapping(data):
     """
-    Извлекает пары название коллекции / ID
-    из ответа Portal.
+    Извлекает название и ID коллекции из разных
+    возможных структур ответа Portal.
     """
 
-    found = {}
+    result = {}
 
     def walk(node):
         if isinstance(node, dict):
@@ -146,104 +116,49 @@ def extract_collections(data):
             )
 
             if name is not None and collection_id is not None:
-                found[str(name).strip()] = collection_id
+                result[str(name).strip()] = collection_id
 
             for value in node.values():
                 if isinstance(value, (dict, list)):
                     walk(value)
-                else:
-                    converted = object_to_dict(value)
-                    if converted:
-                        walk(converted)
 
         elif isinstance(node, list):
             for item in node:
-                if isinstance(item, (dict, list)):
+                converted = to_dict(item)
+                if converted is not None:
+                    walk(converted)
+                elif isinstance(item, list):
                     walk(item)
-                else:
-                    converted = object_to_dict(item)
-                    if converted:
-                        walk(converted)
 
-        else:
-            converted = object_to_dict(node)
-            if converted:
-                walk(converted)
+    converted = to_dict(data)
+    walk(converted if converted is not None else data)
 
-    walk(data)
-    return found
+    return result
 
 
-def resolve_collection_name(requested_name, collections):
-    if not requested_name:
-        return ""
-
-    requested = normalize_name(requested_name)
-    alias = COLLECTION_ALIASES.get(requested)
-
-    if alias:
-        requested = normalize_name(alias)
-
-    if not isinstance(collections, dict):
+def get_beauty(number):
+    try:
+        n = int(number)
+    except (ValueError, TypeError):
         return None
 
-    for real_name in collections.keys():
-        if normalize_name(real_name) == requested:
-            return real_name
+    if n <= 0:
+        return None
+
+    s = str(n)
+
+    if n <= 100:
+        return "Elite"
+    if len(set(s)) == 1:
+        return "Repdigit"
+    if s == s[::-1]:
+        return "Palindrome"
+    if n <= 1000:
+        return "Special"
+    if n % 1000 == 0 or n % 100 == 0:
+        return "Round"
 
     return None
-
-
-# ============================================================
-# TELEGRAM
-# ============================================================
-
-async def send_telegram_message(chat_id, message, url=None):
-    api = (
-        f"https://api.telegram.org/"
-        f"bot{TG_BOT_TOKEN}/sendMessage"
-    )
-
-    payload = {
-        "chat_id": chat_id,
-        "text": message,
-        "parse_mode": "HTML",
-    }
-
-    if url:
-        payload["reply_markup"] = {
-            "inline_keyboard": [
-                [
-                    {
-                        "text": "🛒 Открыть Portal",
-                        "url": url,
-                    }
-                ]
-            ]
-        }
-
-    try:
-        timeout = aiohttp.ClientTimeout(total=20)
-
-        async with aiohttp.ClientSession(
-            timeout=timeout
-        ) as session:
-            async with session.post(
-                api,
-                json=payload
-            ) as response:
-
-                if response.status != 200:
-                    print(
-                        f"Telegram error {chat_id}: "
-                        f"{response.status} "
-                        f"{await response.text()}"
-                    )
-
-    except Exception as error:
-        print(
-            f"Telegram connection error: {error}"
-        )
 
 
 # ============================================================
@@ -251,16 +166,9 @@ async def send_telegram_message(chat_id, message, url=None):
 # ============================================================
 
 async def get_portal_token():
-    """
-    Сначала пробует обновить authData.
-    Если обновление невозможно — использует токен из Supabase.
-    """
-
     if TG_API_ID and TG_API_HASH and TG_SESSION_STRING:
         try:
-            print(
-                "Обновляем Portal authData через update_auth()..."
-            )
+            print("Обновляем Portal authData...")
 
             result = update_auth(
                 api_id=int(TG_API_ID),
@@ -270,39 +178,24 @@ async def get_portal_token():
             )
 
             if inspect.isawaitable(result):
-                auth_data = await result
-            else:
-                auth_data = result
+                result = await result
 
-            if not auth_data:
-                raise RuntimeError(
-                    "update_auth вернул пустой токен"
-                )
+            if not result:
+                raise RuntimeError("Пустой authData")
 
             supabase.table("portal_tokens").insert(
-                {"token": auth_data}
+                {"token": result}
             ).execute()
 
-            print(
-                "Portal authData обновлён "
-                f"(длина: {len(auth_data)})"
-            )
-
-            return auth_data
+            print("Portal authData обновлён.")
+            return result
 
         except Exception as error:
-            print(
-                "Не удалось обновить Portal authData: "
-                f"{error}. Используем токен из БД."
-            )
+            print("Не удалось обновить токен:", repr(error))
 
-    else:
-        print(
-            "TG_API_ID / TG_API_HASH / TG_SESSION_STRING "
-            "не настроены. Используем токен из Supabase."
-        )
+    print("Используем Portal token из Supabase.")
 
-    result = (
+    response = (
         supabase.table("portal_tokens")
         .select("token")
         .order("created_at", desc=True)
@@ -310,252 +203,117 @@ async def get_portal_token():
         .execute()
     )
 
-    if not result.data:
-        raise RuntimeError(
-            "Нет Portal authData в таблице portal_tokens"
-        )
+    if not response.data:
+        raise RuntimeError("В portal_tokens нет токена")
 
-    auth_data = result.data[0].get("token")
+    token = response.data[0].get("token")
 
-    if not auth_data:
-        raise RuntimeError(
-            "В portal_tokens найден пустой токен"
-        )
+    if not token:
+        raise RuntimeError("В Supabase найден пустой токен")
 
-    print(
-        f"Portal token loaded from DB "
-        f"(len={len(auth_data)})"
-    )
-
-    return auth_data
+    print("Portal token загружен. Длина:", len(token))
+    return token
 
 
 # ============================================================
-# PORTAL COLLECTIONS DIAGNOSTICS
+# COLLECTIONS
 # ============================================================
 
-def get_internal_collection_dicts():
+def get_internal_mapping():
     """
-    Ищет словари коллекций во внутреннем модуле.
+    Ищет настоящий словарь collections_ids
+    во внутреннем модуле установленной библиотеки.
     """
-
-    dictionaries = []
 
     try:
         module = importlib.import_module(
             "aportalsmp.utils.collections_ids"
         )
-
-        print(
-            "Internal collections module:",
-            module.__file__
-        )
-
-        for name, value in vars(module).items():
-            if isinstance(value, dict):
-                dictionaries.append((name, value))
-
     except Exception as error:
-        print(
-            "Ошибка импорта внутреннего модуля:",
-            repr(error)
-        )
+        print("Ошибка импорта collections_ids:", repr(error))
+        return None
 
-    return dictionaries
+    print("Collections module:", module.__file__)
 
+    preferred = getattr(module, "collections_ids", None)
 
-def get_internal_collections():
-    dictionaries = get_internal_collection_dicts()
+    if isinstance(preferred, dict):
+        return preferred
+
+    dictionaries = [
+        value
+        for value in vars(module).values()
+        if isinstance(value, dict)
+    ]
 
     if not dictionaries:
         return None
 
-    preferred_names = (
-        "collections_ids",
-        "COLLECTIONS_IDS",
-        "collections",
-        "COLLECTIONS",
-    )
-
-    for preferred in preferred_names:
-        for name, value in dictionaries:
-            if name == preferred:
-                return value
-
-    dictionaries.sort(
-        key=lambda item: len(item[1]),
-        reverse=True,
-    )
-
-    return dictionaries[0][1]
+    return max(dictionaries, key=len)
 
 
-async def get_official_collections(auth_data):
-    collections_func = getattr(
-        portals,
-        "collections",
-        None
-    )
+async def refresh_collections(auth_data):
+    print("\n========== PORTAL COLLECTIONS ==========")
+
+    collections_func = getattr(portals, "collections", None)
 
     if not callable(collections_func):
-        raise RuntimeError(
-            "В библиотеке отсутствует "
-            "portals.collections()"
-        )
-
-    print(
-        "Вызываем portals.collections("
-        "limit=100, authData=...)"
-    )
-
-    result = collections_func(
-        limit=100,
-        authData=auth_data,
-    )
-
-    if inspect.isawaitable(result):
-        result = await result
-
-    return result
-
-
-async def refresh_portal_collections(auth_data):
-    print(
-        "\n========== OFFICIAL COLLECTIONS API =========="
-    )
-
-    discovered = {}
+        print("portals.collections() отсутствует.")
+        return get_internal_mapping()
 
     try:
-        data = await get_official_collections(auth_data)
+        data = collections_func(
+            limit=100,
+            authData=auth_data,
+        )
 
-        print("Response type:", type(data))
+        if inspect.isawaitable(data):
+            data = await data
+
+        print("Collections response type:", type(data))
 
         if isinstance(data, list):
-            print(
-                "Количество элементов:",
-                len(data)
-            )
-
-            for item in data[:30]:
-                converted = object_to_dict(item)
-
-                if converted is not None:
-                    print(converted)
-                else:
-                    print(str(item))
+            print("Collections received:", len(data))
+            for item in data[:10]:
+                print(to_dict(item) or str(item))
 
         elif isinstance(data, dict):
-            print("Ответ API:")
-            print(str(data)[:15000])
+            print("Collections response:", str(data)[:5000])
 
-        else:
-            print("Ответ API:")
-            print(str(data)[:15000])
+        discovered = extract_collection_mapping(data)
 
-        discovered = extract_collections(data)
+        print("Извлечено пар название/ID:", len(discovered))
+
+        for name, collection_id in list(discovered.items())[:30]:
+            print(f"{name} -> {collection_id}")
 
     except Exception as error:
+        print("Ошибка portals.collections():", repr(error))
+        discovered = {}
+
+    mapping = get_internal_mapping()
+
+    if not isinstance(mapping, dict):
+        print("Внутренний словарь коллекций не найден.")
+        return None
+
+    print("Коллекций в библиотеке до обновления:", len(mapping))
+
+    for name, collection_id in discovered.items():
+        mapping[name] = collection_id
+
+    print("Коллекций после обновления:", len(mapping))
+
+    for name in ("Myth Mask", "Chill Flame", "Berry Box"):
         print(
-            "Ошибка portals.collections():",
-            repr(error)
+            name,
+            "=>",
+            resolve_name(name, mapping) or "NOT FOUND"
         )
 
-    print(
-        "\nКоллекций извлечено из API:",
-        len(discovered)
-    )
+    print("========== END COLLECTIONS ==========\n")
 
-    for name, collection_id in list(
-        discovered.items()
-    )[:50]:
-        print(
-            f"  {name} -> {collection_id}"
-        )
-
-    print(
-        "\n========== INTERNAL COLLECTIONS MODULE =========="
-    )
-
-    internal_dicts = get_internal_collection_dicts()
-
-    if not internal_dicts:
-        print("Внутренние словари не найдены.")
-
-    for name, dictionary in internal_dicts:
-        print(f"\nDictionary: {name}")
-        print("Count:", len(dictionary))
-
-        for key, value in list(
-            dictionary.items()
-        )[:40]:
-            print(f"  {key}: {value}")
-
-    print(
-        "\n========== UPDATE COLLECTIONS =========="
-    )
-
-    internal = get_internal_collections()
-
-    if isinstance(internal, dict):
-        print(
-            "Внутренний словарь найден."
-        )
-        print(
-            "До обновления:",
-            len(internal)
-        )
-
-        if discovered:
-            added = 0
-
-            for name, collection_id in discovered.items():
-                if name not in internal:
-                    added += 1
-
-                internal[name] = collection_id
-
-            print(
-                "Новых/обновлённых записей:",
-                added
-            )
-        else:
-            print(
-                "Нет данных для обновления "
-                "внутреннего словаря."
-            )
-
-        print(
-            "После обновления:",
-            len(internal)
-        )
-
-        for requested in [
-            "Myth Mask",
-            "Мифическая маска",
-            "Chill Flame",
-            "Berry Box",
-        ]:
-            resolved = resolve_collection_name(
-                requested,
-                internal,
-            )
-
-            print(
-                f"{requested}: "
-                f"{resolved if resolved else 'NOT FOUND'}"
-            )
-
-    else:
-        print(
-            "Внутренний словарь коллекций не найден."
-        )
-
-    print(
-        "========== END COLLECTION DIAGNOSTICS ==========\n"
-    )
-
-    return internal
+    return mapping
 
 
 # ============================================================
@@ -563,48 +321,28 @@ async def refresh_portal_collections(auth_data):
 # ============================================================
 
 async def portal_search(alert, auth_data):
-    collection = (
-        alert.get("collection_name") or ""
-    )
+    collection = alert.get("collection_name") or ""
+    background = alert.get("target_background") or ""
 
-    background = (
-        alert.get("target_background") or ""
-    )
+    min_price = float(alert.get("min_price_ton") or 0)
+    max_price = float(alert.get("max_price_ton") or 999999)
 
-    min_price = float(
-        alert.get("min_price_ton") or 0
-    )
-
-    max_price = float(
-        alert.get("max_price_ton") or 999999
-    )
-
-    collections = get_internal_collections()
-
+    mapping = get_internal_mapping()
     gift_name = ""
 
-    if collection not in (
-        "",
-        "__ALL__",
-        "Любой",
-    ):
-        resolved = resolve_collection_name(
-            collection,
-            collections,
-        )
+    if collection not in ("", "__ALL__", "Любой"):
+        resolved = resolve_name(collection, mapping)
 
         if not resolved:
             available = (
-                list(collections.keys())[:50]
-                if isinstance(collections, dict)
+                list(mapping.keys())[:30]
+                if isinstance(mapping, dict)
                 else []
             )
 
             raise RuntimeError(
-                f"Коллекция {collection!r} "
-                "не найдена во внутреннем словаре "
-                "aportalsmp. "
-                f"Доступные коллекции: {available}"
+                f"Коллекция {collection!r} не найдена. "
+                f"Доступные: {available}"
             )
 
         gift_name = resolved
@@ -620,11 +358,9 @@ async def portal_search(alert, auth_data):
     if background:
         kwargs["backdrop"] = [background]
 
-    print("Portal search parameters:")
-    print("gift_name:", gift_name or "ALL")
-    print("min_price:", min_price)
-    print("max_price:", max_price)
-    print("backdrop:", background or "ALL")
+    print("Search:", kwargs["gift_name"] or "ALL")
+    print("Price:", min_price, "-", max_price)
+    print("Backdrop:", background or "ALL")
 
     result = portals.search(**kwargs)
 
@@ -635,11 +371,58 @@ async def portal_search(alert, auth_data):
 
 
 # ============================================================
+# TELEGRAM
+# ============================================================
+
+async def send_telegram(chat_id, message, item_url=None):
+    url = (
+        f"https://api.telegram.org/"
+        f"bot{TG_BOT_TOKEN}/sendMessage"
+    )
+
+    payload = {
+        "chat_id": chat_id,
+        "text": message,
+        "parse_mode": "HTML",
+    }
+
+    if item_url:
+        payload["reply_markup"] = {
+            "inline_keyboard": [[
+                {
+                    "text": "🛒 Открыть Portal",
+                    "url": item_url,
+                }
+            ]]
+        }
+
+    try:
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
+            async with session.post(
+                url,
+                json=payload
+            ) as response:
+                if response.status != 200:
+                    print(
+                        "Telegram error:",
+                        response.status,
+                        await response.text()
+                    )
+
+    except Exception as error:
+        print("Telegram connection error:", repr(error))
+
+
+# ============================================================
 # FINDINGS
 # ============================================================
 
 async def finding_exists(user_id, item_id):
-    result = (
+    response = (
         supabase.table("findings")
         .select("id")
         .eq("user_id", str(user_id))
@@ -648,52 +431,36 @@ async def finding_exists(user_id, item_id):
         .execute()
     )
 
-    return bool(result.data)
+    return bool(response.data)
 
 
-async def save_finding(
-    user_id,
-    alert,
-    gift,
-    beauty_type,
-):
-    item_id = str(
-        get_field(gift, "id", "") or ""
-    )
+async def save_finding(user_id, alert, gift, beauty_type):
+    item_id = str(field(gift, "id", "") or "")
 
     if not item_id:
+        print("Пропущен лот без ID.")
         return False
 
     if await finding_exists(user_id, item_id):
-        print(
-            f"Дубликат пропущен: {item_id}"
-        )
+        print("Дубликат:", item_id)
         return False
 
-    price = float(
-        get_field(gift, "price", 0) or 0
-    )
+    price = float(field(gift, "price", 0) or 0)
 
-    name = (
-        get_field(gift, "name")
-        or item_id
-    )
+    name = field(gift, "name") or item_id
 
     collection_name = (
-        get_field(gift, "collection_name")
+        field(gift, "collection_name")
         or alert.get("collection_name")
         or "Any"
     )
 
     backdrop = (
-        get_field(gift, "backdrop")
+        field(gift, "backdrop")
         or alert.get("target_background")
     )
 
-    photo = (
-        get_field(gift, "photo_url", "")
-        or ""
-    )
+    photo = field(gift, "photo_url", "") or ""
 
     item_url = (
         f"https://t.me/portals?startapp=gift_{item_id}"
@@ -705,46 +472,33 @@ async def save_finding(
         "item_id": item_id,
         "price_ton": price,
         "background": backdrop,
-        "is_monochrome": bool(
-            alert.get("is_monochrome")
-        ),
+        "is_monochrome": bool(alert.get("is_monochrome")),
         "beauty_type": beauty_type,
         "item_address": item_url,
         "image_url": photo,
         "item_url": item_url,
     }
 
-    result = (
+    response = (
         supabase.table("findings")
         .insert(payload)
         .execute()
     )
 
-    if not result.data:
-        print(
-            f"Не удалось подтвердить сохранение {item_id}"
-        )
+    if not response.data:
+        print("Supabase не подтвердил сохранение:", item_id)
         return False
 
-    caption = (
+    message = (
         f"🎁 <b>{html.escape(str(name))}</b>\n"
-        f"Коллекция: "
-        f"{html.escape(str(collection_name))}\n"
+        f"Коллекция: {html.escape(str(collection_name))}\n"
         f"Цена: <b>{price:.2f} GRAM</b>\n"
-        f"Фон: "
-        f"{html.escape(str(backdrop or '—'))}"
+        f"Фон: {html.escape(str(backdrop or '—'))}"
     )
 
-    await send_telegram_message(
-        user_id,
-        caption,
-        item_url,
-    )
+    await send_telegram(user_id, message, item_url)
 
-    print(
-        f"Новая находка сохранена: {item_id}"
-    )
-
+    print("Новая находка сохранена:", item_id)
     return True
 
 
@@ -757,146 +511,128 @@ async def main():
     print("NEXO NFT PORTAL MONITOR")
     print("======================================")
 
-    print(
-        "\n========== CHECK aportalsmp =========="
-    )
-
-    print(
-        "Module file:",
-        getattr(portals, "__file__", "unknown")
-    )
-
     try:
-        version = importlib.metadata.version(
-            "faportalsmp"
-        )
+        version = importlib.metadata.version("faportalsmp")
     except Exception:
         version = "unknown"
 
-    print(
-        "Installed package version:",
-        version
-    )
-
-    print("\nSearch signature:")
+    print("faportalsmp version:", version)
+    print("Portal module:", getattr(portals, "__file__", "unknown"))
 
     try:
-        print(
-            inspect.signature(portals.search)
-        )
+        print("Search signature:", inspect.signature(portals.search))
     except Exception as error:
-        print(
-            "Не удалось получить signature:",
-            error
-        )
-
-    collections_func = getattr(
-        portals,
-        "collections",
-        None
-    )
-
-    print(
-        "\nCollections function:",
-        callable(collections_func)
-    )
-
-    if callable(collections_func):
-        try:
-            print(
-                "Collections signature:",
-                inspect.signature(collections_func)
-            )
-        except Exception:
-            pass
-
-    print(
-        "========== END CHECK ==========\n"
-    )
+        print("Search signature unavailable:", repr(error))
 
     try:
         auth_data = await get_portal_token()
+    except Exception as error:
+        print("AUTH ERROR:", repr(error))
+        return
+
+    await refresh_collections(auth_data)
+
+    try:
+        response = (
+            supabase.table("user_alerts")
+            .select("*")
+            .eq("is_active", True)
+            .execute()
+        )
+        alerts = response.data or []
 
     except Exception as error:
-        print(
-            f"Ошибка получения Portal authData: {error}"
-        )
+        print("Supabase alerts error:", repr(error))
         return
-
-    await refresh_portal_collections(auth_data)
-
-    alerts_result = (
-        supabase.table("user_alerts")
-        .select("*")
-        .eq("is_active", True)
-        .execute()
-    )
-
-    alerts = alerts_result.data or []
 
     if not alerts:
-        print("Нет активных запросов")
+        print("Нет активных запросов.")
         return
 
-    print(
-        f"\nАктивных алертов: {len(alerts)}"
-    )
+    print("Активных алертов:", len(alerts))
 
     for alert in alerts:
         owner_id = str(alert["user_id"])
+        alert_id = alert["id"]
 
-        is_once = bool(
-            alert.get("is_once")
-        )
+        is_once = bool(alert.get("is_once"))
+        is_beauty = bool(alert.get("is_beauty"))
 
-        is_beauty = bool(
-            alert.get("is_beauty")
-        )
-
-        min_price = float(
-            alert.get("min_price_ton") or 0
-        )
-
-        max_price = float(
-            alert.get("max_price_ton") or 999999
-        )
+        min_price = float(alert.get("min_price_ton") or 0)
+        max_price = float(alert.get("max_price_ton") or 999999)
 
         print(
-            f"\n--- ALERT {alert['id']} "
+            f"\n--- ALERT {alert_id} "
             f"user={owner_id} "
-            f"col={alert.get('collection_name')} "
+            f"collection={alert.get('collection_name')} "
             f"once={is_once} ---"
         )
 
         try:
-            lots = await portal_search(
-                alert,
-                auth_data
-            )
+            lots = await portal_search(alert, auth_data)
 
-            print(
-                f"[{owner_id}] лотов получено: "
-                f"{len(lots or [])}"
-            )
+            print("Получено лотов:", len(lots))
 
             found_count = 0
 
-            for gift in lots or []:
-                item_id = str(
-                    get_field(gift, "id", "") or ""
-                )
+            for gift in lots:
+                item_id = field(gift, "id")
 
                 if not item_id:
                     continue
 
-                price = float(
-                    get_field(gift, "price", 0) or 0
-                )
-
-                if (
-                    price < min_price
-                    or price > max_price
-                ):
+                try:
+                    price = float(field(gift, "price", 0) or 0)
+                except (ValueError, TypeError):
                     continue
 
-                number = ge
+                if price < min_price or price > max_price:
+                    continue
+
+                beauty_type = None
+
+                if is_beauty:
+                    beauty_type = get_beauty(
+                        field(gift, "number")
+                    )
+
+                    if not beauty_type:
+                        continue
+
+                saved = await save_finding(
+                    owner_id,
+                    alert,
+                    gift,
+                    beauty_type,
+                )
+
+                if saved:
+                    found_count += 1
+
+            print("Новых находок:", found_count)
+
+            # Выключаем разовый запрос только после того,
+            # как Portal search завершился без ошибки.
+            if is_once:
+                (
+                    supabase.table("user_alerts")
+                    .update({"is_active": False})
+                    .eq("id", alert_id)
+                    .execute()
+                )
+
+                print("Одноразовый запрос завершён.")
+
+        except Exception as error:
+            print(
+                f"[{owner_id}] Portal/search error:",
+                repr(error)
+            )
+
+        await asyncio.sleep(0.5)
+
+    print("\n========== MONITOR FINISHED ==========")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
