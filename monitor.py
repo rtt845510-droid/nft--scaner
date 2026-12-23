@@ -861,20 +861,254 @@ async def send_telegram(
 # FINDINGS
 # ============================================================
 
-async def finding_exists(user_id, item_id):
-    response = (
-        supabase.table("findings")
-        .select("id")
-        .eq("user_id", str(user_id))
-        .eq("item_id", str(item_id))
-        .limit(1)
-        .execute()
-    )
-
-    return bool(response.data)
-
 
 async def save_finding(
     user_id,
     alert,
-  
+    gift,
+    beauty_type,
+    auth_data,
+    analysis_cache,
+):
+    item_id = str(field(gift, "id", "") or "")
+
+    if not item_id:
+        print("Пропущен лот без ID.")
+        return False
+
+    if await finding_exists(user_id, item_id):
+        print("Дубликат:", item_id)
+        return False
+
+    price = safe_float(field(gift, "price"), 0)
+
+    name = readable_value(
+        first_value(gift, ("name", "title"))
+    ) or item_id
+
+    collection_name = get_collection(gift, alert)
+    number = get_number(gift)
+    model = get_model(gift)
+    backdrop = get_backdrop(gift)
+    photo = get_image_url(gift)
+
+    item_url = f"https://t.me/portals?startapp=gift_{item_id}"
+
+    print("Gift:", name)
+    print("Number:", number or "—")
+    print("Model:", model or "—")
+    print("Backdrop:", backdrop or "—")
+    print("Photo:", "YES" if photo else "NO")
+
+    try:
+        analysis = await analyze_offer(
+            gift,
+            alert,
+            auth_data,
+            analysis_cache,
+        )
+    except Exception as error:
+        print("Market analysis error:", repr(error))
+        analysis = {
+            "reliable": False,
+            "sample": 0,
+        }
+
+    payload = {
+        "user_id": str(user_id),
+        "collection_name": collection_name,
+        "item_id": item_id,
+        "price_ton": price,
+        "background": backdrop,
+        "is_monochrome": bool(alert.get("is_monochrome")),
+        "beauty_type": beauty_type,
+        "item_address": item_url,
+        "image_url": photo,
+        "item_url": item_url,
+    }
+
+    response = (
+        supabase.table("findings")
+        .insert(payload)
+        .execute()
+    )
+
+    if not response.data:
+        print("Supabase не подтвердил сохранение:", item_id)
+        return False
+
+    number_text = (
+        f"#{html.escape(str(number))}"
+        if number is not None
+        else "Не указан"
+    )
+
+    message = (
+        "🎁 <b>NEXO | Найден NFT-подарок</b>\n\n"
+        f"<b>{html.escape(str(name))}</b>\n"
+        f"Коллекция: {html.escape(str(collection_name))}\n"
+        f"Номер: <b>{number_text}</b>\n"
+        f"Модель: {html.escape(str(model or '—'))}\n"
+        f"Фон: {html.escape(str(backdrop or '—'))}\n\n"
+        f"💰 Цена покупки: <b>{price:.2f} GRAM</b>\n\n"
+        f"{analysis_text(analysis)}"
+    )
+
+    if beauty_type:
+        message += (
+            "\n\n"
+            f"✨ Особенный номер: "
+            f"<b>{html.escape(str(beauty_type))}</b>"
+        )
+
+    sent = await send_telegram(
+        user_id,
+        message,
+        item_url=item_url,
+        photo_url=photo or None,
+    )
+
+    print(
+        "Telegram notification:",
+        "sent" if sent else "failed",
+        item_id,
+    )
+
+    print("Новая находка сохранена:", item_id)
+    return True
+
+
+# ============================================================
+# MAIN
+# ============================================================
+
+async def main():
+    print("\n======================================")
+    print("NEXO NFT PORTAL MONITOR")
+    print("======================================")
+
+    try:
+        version = importlib.metadata.version("faportalsmp")
+    except Exception:
+        version = "unknown"
+
+    print("faportalsmp version:", version)
+    print("Portal module:", getattr(portals, "__file__", "unknown"))
+
+    print("Sell fee:", f"{SELL_FEE_RATE * 100:.1f}%")
+
+    try:
+        print("Search signature:", inspect.signature(portals.search))
+    except Exception as error:
+        print("Search signature unavailable:", repr(error))
+
+    try:
+        auth_data = await get_portal_token()
+    except Exception as error:
+        print("AUTH ERROR:", repr(error))
+        return
+
+    await refresh_collections(auth_data)
+
+    try:
+        response = (
+            supabase.table("user_alerts")
+            .select("*")
+            .eq("is_active", True)
+            .execute()
+        )
+        alerts = response.data or []
+
+    except Exception as error:
+        print("Supabase alerts error:", repr(error))
+        return
+
+    if not alerts:
+        print("Нет активных запросов.")
+        return
+
+    print("Активных алертов:", len(alerts))
+
+    analysis_cache = {}
+
+    for alert in alerts:
+        owner_id = str(alert["user_id"])
+        alert_id = alert["id"]
+
+        is_once = bool(alert.get("is_once"))
+        is_beauty = bool(alert.get("is_beauty"))
+
+        min_price = safe_float(alert.get("min_price_ton"), 0)
+        max_price = safe_float(alert.get("max_price_ton"), 999999)
+
+        print(
+            f"\n--- ALERT {alert_id} "
+            f"user={owner_id} "
+            f"collection={alert.get('collection_name')} "
+            f"once={is_once} ---"
+        )
+
+        try:
+            lots = await portal_search(alert, auth_data)
+            print("Получено лотов:", len(lots))
+
+            found_count = 0
+
+            for gift in lots:
+                item_id = field(gift, "id")
+
+                if not item_id:
+                    continue
+
+                price = safe_float(field(gift, "price"), 0)
+
+                if price < min_price or price > max_price:
+                    continue
+
+                beauty_type = None
+
+                if is_beauty:
+                    beauty_type = get_beauty(get_number(gift))
+
+                    if not beauty_type:
+                        continue
+
+                saved = await save_finding(
+                    owner_id,
+                    alert,
+                    gift,
+                    beauty_type,
+                    auth_data,
+                    analysis_cache,
+                )
+
+                if saved:
+                    found_count += 1
+
+                await asyncio.sleep(0.3)
+
+            print("Новых находок:", found_count)
+
+            if is_once:
+                (
+                    supabase.table("user_alerts")
+                    .update({"is_active": False})
+                    .eq("id", alert_id)
+                    .execute()
+                )
+
+                print("Одноразовый запрос завершён.")
+
+        except Exception as error:
+            print(
+                f"[{owner_id}] Portal/search error:",
+                repr(error),
+            )
+
+        await asyncio.sleep(0.5)
+
+    print("\n========== MONITOR FINISHED ==========")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
