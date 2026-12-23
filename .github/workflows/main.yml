@@ -3,11 +3,15 @@ name: Portal Monitor
 on:
   schedule:
     - cron: '*/5 * * * *'
+
   workflow_dispatch: {}
 
 jobs:
   run-monitor:
     runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,16 +21,28 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Python deps
+      - name: Upgrade pip
+        run: |
+          python -m pip install --upgrade pip
+
+      - name: Install Python dependencies
         run: |
           pip install supabase aiohttp faportalsmp
+
+      - name: Check installed Portal library
+        run: |
+          pip show faportalsmp
+          python -c "import aportalsmp; print('Module:', aportalsmp.__file__); print('Version:', getattr(aportalsmp, '__version__', 'unknown'))"
 
       - name: Run monitor
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
-        run: python monitor.py
+
+        run: |
+          python monitor.py
