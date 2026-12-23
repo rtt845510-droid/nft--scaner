@@ -1,4 +1,3 @@
-
 import os
 import re
 import html
@@ -27,9 +26,6 @@ TG_API_ID = os.environ.get("TG_API_ID")
 TG_API_HASH = os.environ.get("TG_API_HASH")
 TG_SESSION_STRING = os.environ.get("TG_SESSION_STRING")
 
-# Комиссия продажи в долях:
-# 0.05 = 5%, 0.03 = 3%.
-# По умолчанию комиссия не учитывается.
 try:
     SELL_FEE_RATE = float(
         os.environ.get("PORTAL_SELL_FEE_RATE", "0")
@@ -94,10 +90,8 @@ def to_dict(obj):
         if callable(method):
             try:
                 result = method()
-
                 if isinstance(result, dict):
                     return result
-
             except Exception:
                 pass
 
@@ -129,7 +123,6 @@ def readable_value(value):
 
     for name in ("name", "title", "value", "slug"):
         result = field(value, name)
-
         if result is not None:
             return str(result)
 
@@ -139,25 +132,15 @@ def readable_value(value):
 def get_number(gift):
     return first_value(
         gift,
-        (
-            "number",
-            "gift_number",
-            "serial_number",
-            "num",
-        ),
+        ("number", "gift_number", "serial_number", "num"),
     )
 
 
 def get_model(gift):
     value = first_value(
         gift,
-        (
-            "model",
-            "model_name",
-            "gift_model",
-        ),
+        ("model", "model_name", "gift_model"),
     )
-
     return readable_value(value)
 
 
@@ -171,18 +154,13 @@ def get_backdrop(gift):
             "background_name",
         ),
     )
-
     return readable_value(value)
 
 
 def get_collection(gift, alert):
     value = first_value(
         gift,
-        (
-            "collection_name",
-            "gift_name",
-            "collection",
-        ),
+        ("collection_name", "gift_name", "collection"),
     )
 
     if value is None:
@@ -192,10 +170,6 @@ def get_collection(gift, alert):
 
 
 def get_image_url(gift):
-    """
-    Ищет URL изображения в разных полях объекта Portal.
-    """
-
     names = (
         "photo_url",
         "image_url",
@@ -215,7 +189,6 @@ def get_image_url(gift):
 
         if isinstance(value, str):
             candidate = value
-
         else:
             candidate = first_value(
                 value,
@@ -226,7 +199,6 @@ def get_image_url(gift):
             continue
 
         candidate = str(candidate).strip()
-
         parsed = urlparse(candidate)
 
         if parsed.scheme in ("http", "https") and parsed.netloc:
@@ -279,13 +251,18 @@ def safe_float(value, default=0.0):
 
 
 # ============================================================
-# PORTAL AUTH
+# PORTAL AUTH — AUTO REFRESH
 # ============================================================
 
 async def get_portal_token():
+    """
+    При каждом запуске пытается получить свежий Portal authData.
+    Если обновление не удалось, использует последний токен Supabase.
+    """
+
     if TG_API_ID and TG_API_HASH and TG_SESSION_STRING:
         try:
-            print("Обновляем Portal authData...")
+            print("Пробуем автоматически обновить Portal authData...")
 
             result = update_auth(
                 api_id=int(TG_API_ID),
@@ -297,20 +274,48 @@ async def get_portal_token():
             if inspect.isawaitable(result):
                 result = await result
 
-            if not result:
-                raise RuntimeError("Пустой authData")
+            if not isinstance(result, str) or not result.strip():
+                raise RuntimeError(
+                    "update_auth вернул пустой или неправильный результат"
+                )
 
-            supabase.table("portal_tokens").insert(
-                {"token": result}
-            ).execute()
+            new_token = result.strip()
 
-            print("Portal authData обновлён.")
-            return result
+            # Не создаём новую строку в Supabase,
+            # если токен не изменился.
+            old_response = (
+                supabase.table("portal_tokens")
+                .select("token")
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+
+            old_token = None
+
+            if old_response.data:
+                old_token = old_response.data[0].get("token")
+
+            if new_token != old_token:
+                supabase.table("portal_tokens").insert(
+                    {"token": new_token}
+                ).execute()
+                print("Новый Portal authData сохранён в Supabase.")
+            else:
+                print("Portal authData не изменился.")
+
+            print("Автообновление авторизации успешно.")
+            return new_token
 
         except Exception as error:
-            print("Не удалось обновить токен:", repr(error))
+            print("Не удалось обновить Portal authData:", repr(error))
+            print("Пробуем использовать сохранённый токен.")
 
-    print("Используем Portal token из Supabase.")
+    else:
+        print(
+            "Автообновление отключено: "
+            "не заданы TG_API_ID / TG_API_HASH / TG_SESSION_STRING."
+        )
 
     response = (
         supabase.table("portal_tokens")
@@ -321,14 +326,14 @@ async def get_portal_token():
     )
 
     if not response.data:
-        raise RuntimeError("В portal_tokens нет токена")
+        raise RuntimeError("В portal_tokens нет сохранённого токена")
 
     token = response.data[0].get("token")
 
     if not token:
         raise RuntimeError("В Supabase найден пустой токен")
 
-    print("Portal token загружен. Длина:", len(token))
+    print("Используем сохранённый Portal token. Длина:", len(token))
     return token
 
 
@@ -341,7 +346,6 @@ def get_internal_mapping():
         module = importlib.import_module(
             "aportalsmp.utils.collections_ids"
         )
-
     except Exception as error:
         print("Ошибка импорта collections_ids:", repr(error))
         return None
@@ -396,7 +400,6 @@ def extract_collection_mapping(data):
 
                 if converted is not None:
                     walk(converted)
-
                 elif isinstance(item, list):
                     walk(item)
 
@@ -425,7 +428,6 @@ async def refresh_collections(auth_data):
             data = await data
 
         print("Collections response type:", type(data))
-
         discovered = extract_collection_mapping(data)
 
         print("Извлечено пар название/ID:", len(discovered))
@@ -454,11 +456,10 @@ async def refresh_collections(auth_data):
         print(
             name,
             "=>",
-            resolve_name(name, mapping) or "NOT FOUND"
+            resolve_name(name, mapping) or "NOT FOUND",
         )
 
     print("========== END COLLECTIONS ==========\n")
-
     return mapping
 
 
@@ -526,13 +527,6 @@ async def search_comparables(
     backdrop,
     auth_data,
 ):
-    """
-    Ищет похожие подарки для оценки цены перепродажи.
-
-    Сначала пробует модель + фон.
-    Если результатов мало, расширяет поиск.
-    """
-
     mapping = get_internal_mapping()
     resolved = resolve_name(collection, mapping)
 
@@ -548,14 +542,10 @@ async def search_comparables(
         })
 
     if model:
-        attempts.append({
-            "model": [model],
-        })
+        attempts.append({"model": [model]})
 
     if backdrop:
-        attempts.append({
-            "backdrop": [backdrop],
-        })
+        attempts.append({"backdrop": [backdrop]})
 
     attempts.append({})
 
@@ -567,7 +557,6 @@ async def search_comparables(
             "limit": 50,
             "authData": auth_data,
         }
-
         kwargs.update(filters)
 
         try:
@@ -576,11 +565,9 @@ async def search_comparables(
             if inspect.isawaitable(result):
                 result = await result
 
-            result = result or []
-
             valid = []
 
-            for item in result:
+            for item in result or []:
                 price = safe_float(field(item, "price"), 0)
 
                 if price <= 0:
@@ -603,23 +590,13 @@ async def search_comparables(
                 return valid
 
         except Exception as error:
-            print(
-                "Comparable search error:",
-                repr(error)
-            )
+            print("Comparable search error:", repr(error))
 
     return []
 
 
 async def analyze_offer(gift, alert, auth_data, cache):
-    """
-    Оценивает перепродажу по медианной цене похожих лотов.
-    """
-
-    purchase_price = safe_float(
-        field(gift, "price"),
-        0,
-    )
+    purchase_price = safe_float(field(gift, "price"), 0)
 
     collection = get_collection(gift, alert)
     model = get_model(gift)
@@ -639,17 +616,14 @@ async def analyze_offer(gift, alert, auth_data, cache):
             backdrop or "ALL BACKDROPS",
         )
 
-        comparables = await search_comparables(
+        cache[cache_key] = await search_comparables(
             collection,
             model,
             backdrop,
             auth_data,
         )
 
-        cache[cache_key] = comparables
-
     comparables = cache[cache_key]
-
     item_id = str(field(gift, "id", "") or "")
 
     prices = []
@@ -675,13 +649,8 @@ async def analyze_offer(gift, alert, auth_data, cache):
             "roi": None,
         }
 
-    median_price = statistics.median(prices)
-
-    # Используем медиану, а не самый дорогой лот.
-    resale_price = median_price
-
+    resale_price = statistics.median(prices)
     gross_profit = resale_price - purchase_price
-
     net_sale = resale_price * (1 - SELL_FEE_RATE)
     net_profit = net_sale - purchase_price
 
@@ -734,25 +703,20 @@ def analysis_text(analysis):
         else "Комиссия не учтена"
     )
 
-    roi_text = (
-        f"{roi:+.1f}%"
-        if roi is not None
-        else "—"
-    )
+    roi_text = f"{roi:+.1f}%" if roi is not None else "—"
 
     return (
-        "📊 <b>Анализ перепродажи</b>\n"
-        f"Оценка продажи: <b>{format_gram(resale)} GRAM</b>\n"
+        "📊 <b>Оценка по активным объявлениям</b>\n"
+        f"Ориентир продажи: <b>{format_gram(resale)} GRAM</b>\n"
         f"Валовая прибыль: <b>{gross:+.2f} GRAM</b>\n"
         f"Расчётная прибыль: <b>{net:+.2f} GRAM</b>\n"
         f"Доходность: <b>{roi_text}</b>\n"
         f"Сравнено лотов: {sample}\n"
         f"{fee_note}\n\n"
-        f"<b>{verdict}</b>"
+        f"<b>{verdict}</b>\n"
+        "<i>Это цены объявлений, а не подтверждённые сделки.</i>"
     )
-
-
-# ============================================================
+    # ============================================================
 # TELEGRAM
 # ============================================================
 
@@ -828,19 +792,13 @@ async def send_telegram(
         if keyboard:
             payload["reply_markup"] = keyboard
 
-        sent = await telegram_request(
-            "sendPhoto",
-            payload,
-        )
+        sent = await telegram_request("sendPhoto", payload)
 
         if sent:
             print("Telegram: фото отправлено.")
             return True
 
-        print(
-            "Не удалось отправить фото. "
-            "Пробуем отправить текст."
-        )
+        print("Не удалось отправить фото. Отправляем текст.")
 
     payload = {
         "chat_id": chat_id,
@@ -851,136 +809,24 @@ async def send_telegram(
     if keyboard:
         payload["reply_markup"] = keyboard
 
-    return await telegram_request(
-        "sendMessage",
-        payload,
-    )
+    return await telegram_request("sendMessage", payload)
 
 
 # ============================================================
 # FINDINGS
 # ============================================================
 
-
-async def save_finding(
-    user_id,
-    alert,
-    gift,
-    beauty_type,
-    auth_data,
-    analysis_cache,
-):
-    item_id = str(field(gift, "id", "") or "")
-
-    if not item_id:
-        print("Пропущен лот без ID.")
-        return False
-
-    if await finding_exists(user_id, item_id):
-        print("Дубликат:", item_id)
-        return False
-
-    price = safe_float(field(gift, "price"), 0)
-
-    name = readable_value(
-        first_value(gift, ("name", "title"))
-    ) or item_id
-
-    collection_name = get_collection(gift, alert)
-    number = get_number(gift)
-    model = get_model(gift)
-    backdrop = get_backdrop(gift)
-    photo = get_image_url(gift)
-
-    item_url = f"https://t.me/portals?startapp=gift_{item_id}"
-
-    print("Gift:", name)
-    print("Number:", number or "—")
-    print("Model:", model or "—")
-    print("Backdrop:", backdrop or "—")
-    print("Photo:", "YES" if photo else "NO")
-
-    try:
-        analysis = await analyze_offer(
-            gift,
-            alert,
-            auth_data,
-            analysis_cache,
-        )
-    except Exception as error:
-        print("Market analysis error:", repr(error))
-        analysis = {
-            "reliable": False,
-            "sample": 0,
-        }
-
-    payload = {
-        "user_id": str(user_id),
-        "collection_name": collection_name,
-        "item_id": item_id,
-        "price_ton": price,
-        "background": backdrop,
-        "is_monochrome": bool(alert.get("is_monochrome")),
-        "beauty_type": beauty_type,
-        "item_address": item_url,
-        "image_url": photo,
-        "item_url": item_url,
-    }
-
+async def finding_exists(user_id, item_id):
     response = (
         supabase.table("findings")
-        .insert(payload)
+        .select("id")
+        .eq("user_id", str(user_id))
+        .eq("item_id", str(item_id))
+        .limit(1)
         .execute()
     )
 
-    if not response.data:
-        print("Supabase не подтвердил сохранение:", item_id)
-        return False
-
-    number_text = (
-        f"#{html.escape(str(number))}"
-        if number is not None
-        else "Не указан"
-    )
-
-    message = (
-        "🎁 <b>NEXO | Найден NFT-подарок</b>\n\n"
-        f"<b>{html.escape(str(name))}</b>\n"
-        f"Коллекция: {html.escape(str(collection_name))}\n"
-        f"Номер: <b>{number_text}</b>\n"
-        f"Модель: {html.escape(str(model or '—'))}\n"
-        f"Фон: {html.escape(str(backdrop or '—'))}\n\n"
-        f"💰 Цена покупки: <b>{price:.2f} GRAM</b>\n\n"
-        f"{analysis_text(analysis)}"
-    )
-
-    if beauty_type:
-        message += (
-            "\n\n"
-            f"✨ Особенный номер: "
-            f"<b>{html.escape(str(beauty_type))}</b>"
-        )
-
-    sent = await send_telegram(
-        user_id,
-        message,
-        item_url=item_url,
-        photo_url=photo or None,
-    )
-
-    print(
-        "Telegram notification:",
-        "sent" if sent else "failed",
-        item_id,
-    )
-
-    print("Новая находка сохранена:", item_id)
-    return True
-
-
-# ============================================================
-# MAIN
-# ============================================================
+    return bool(response.data)
 
 
 async def save_finding(
@@ -1115,7 +961,6 @@ async def main():
 
     print("faportalsmp version:", version)
     print("Portal module:", getattr(portals, "__file__", "unknown"))
-
     print("Sell fee:", f"{SELL_FEE_RATE * 100:.1f}%")
 
     try:
@@ -1123,14 +968,17 @@ async def main():
     except Exception as error:
         print("Search signature unavailable:", repr(error))
 
+    # Получаем актуальный токен или используем сохранённый.
     try:
         auth_data = await get_portal_token()
     except Exception as error:
         print("AUTH ERROR:", repr(error))
         return
 
+    # Обновляем список коллекций.
     await refresh_collections(auth_data)
 
+    # Загружаем активные запросы.
     try:
         response = (
             supabase.table("user_alerts")
@@ -1138,6 +986,7 @@ async def main():
             .eq("is_active", True)
             .execute()
         )
+
         alerts = response.data or []
 
     except Exception as error:
@@ -1159,8 +1008,15 @@ async def main():
         is_once = bool(alert.get("is_once"))
         is_beauty = bool(alert.get("is_beauty"))
 
-        min_price = safe_float(alert.get("min_price_ton"), 0)
-        max_price = safe_float(alert.get("max_price_ton"), 999999)
+        min_price = safe_float(
+            alert.get("min_price_ton"),
+            0,
+        )
+
+        max_price = safe_float(
+            alert.get("max_price_ton"),
+            999999,
+        )
 
         print(
             f"\n--- ALERT {alert_id} "
@@ -1171,6 +1027,7 @@ async def main():
 
         try:
             lots = await portal_search(alert, auth_data)
+
             print("Получено лотов:", len(lots))
 
             found_count = 0
@@ -1210,6 +1067,7 @@ async def main():
 
             print("Новых находок:", found_count)
 
+            # Одноразовый запрос выключается после успешного поиска.
             if is_once:
                 (
                     supabase.table("user_alerts")
@@ -1233,5 +1091,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-                
