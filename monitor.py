@@ -1,8 +1,11 @@
+
 import os
 import re
 import asyncio
 import inspect
 import html
+import importlib
+import importlib.metadata
 import aiohttp
 
 from supabase import create_client, Client
@@ -23,18 +26,6 @@ TG_API_ID = os.environ.get("TG_API_ID")
 TG_API_HASH = os.environ.get("TG_API_HASH")
 TG_SESSION_STRING = os.environ.get("TG_SESSION_STRING")
 
-PORTAL_BASE_URL = "https://backend.portal-market.com"
-
-PORTAL_ENDPOINTS = [
-    "/api/collections?limit=100",
-    "/api/market/collections?limit=100",
-    "/api/gifts/collections?limit=100",
-    "/api/nft/collections?limit=100",
-    "/api/gifts?limit=5",
-    "/api/market/gifts?limit=5",
-    "/api/items?limit=5",
-]
-
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
@@ -43,7 +34,6 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 # ============================================================
 
 def normalize_name(value):
-    """Нормализация названий для сопоставления коллекций."""
     if value is None:
         return ""
 
@@ -58,6 +48,7 @@ def normalize_name(value):
 COLLECTION_ALIASES = {
     "мифическая маска": "myth mask",
     "миф маска": "myth mask",
+    "mythical mask": "myth mask",
     "chill flame": "chill flame",
     "berry box": "berry box",
 }
@@ -96,18 +87,47 @@ def get_beauty(number):
 
 
 def get_field(obj, field, default=None):
-    """Поддерживает как объекты библиотеки, так и словари."""
     if isinstance(obj, dict):
         return obj.get(field, default)
 
     return getattr(obj, field, default)
 
 
+def object_to_dict(obj):
+    if isinstance(obj, dict):
+        return obj
+
+    if hasattr(obj, "toDict"):
+        try:
+            result = obj.toDict()
+            if isinstance(result, dict):
+                return result
+        except Exception:
+            pass
+
+    if hasattr(obj, "model_dump"):
+        try:
+            result = obj.model_dump()
+            if isinstance(result, dict):
+                return result
+        except Exception:
+            pass
+
+    if hasattr(obj, "__dict__"):
+        try:
+            return vars(obj)
+        except Exception:
+            pass
+
+    return None
+
+
 def extract_collections(data):
     """
-    Ищет пары name/id в JSON-ответах Portal.
-    Возвращает словарь: название коллекции -> ID.
+    Рекурсивно извлекает пары название коллекции / ID
+    из ответа официального API Portal.
     """
+
     found = {}
 
     def walk(node):
@@ -132,34 +152,44 @@ def extract_collections(data):
                 if isinstance(value, (dict, list)):
                     walk(value)
 
+                elif not isinstance(value, (str, int, float, bool, type(None))):
+                    converted = object_to_dict(value)
+                    if converted:
+                        walk(converted)
+
         elif isinstance(node, list):
             for item in node:
-                walk(item)
+                if isinstance(item, (dict, list)):
+                    walk(item)
+                else:
+                    converted = object_to_dict(item)
+                    if converted:
+                        walk(converted)
+
+        else:
+            converted = object_to_dict(node)
+            if converted:
+                walk(converted)
 
     walk(data)
     return found
 
 
 def resolve_collection_name(requested_name, collections):
-    """
-    Находит реальное название коллекции в collections_ids.
-    Возвращает ключ словаря, а не предполагаемый ID.
-    """
     if not requested_name:
         return ""
 
-    requested = str(requested_name).strip()
-    normalized = normalize_name(requested)
+    requested = normalize_name(requested_name)
+    alias = COLLECTION_ALIASES.get(requested)
 
-    alias = COLLECTION_ALIASES.get(normalized)
     if alias:
-        normalized = normalize_name(alias)
+        requested = normalize_name(alias)
 
     if not isinstance(collections, dict):
         return None
 
     for real_name in collections.keys():
-        if normalize_name(real_name) == normalized:
+        if normalize_name(real_name) == requested:
             return real_name
 
     return None
@@ -211,9 +241,8 @@ async def send_telegram_message(chat_id, message, url=None):
 
 async def get_portal_token():
     """
-    Сначала пробует обновить authData.
-    Если credentials ещё не настроены или обновление не удалось,
-    использует последний токен из Supabase.
+    Сначала пробует обновить authData через Telegram session.
+    Если не получается — использует токен из Supabase.
     """
 
     if TG_API_ID and TG_API_HASH and TG_SESSION_STRING:
@@ -248,8 +277,8 @@ async def get_portal_token():
 
         except Exception as error:
             print(
-                "⚠️ Не удалось обновить Portal authData: "
-                f"{error}. Пробуем токен из БД."
+                "Не удалось обновить Portal authData: "
+                f"{error}. Используем токен из БД."
             )
     else:
         print(
@@ -276,95 +305,184 @@ async def get_portal_token():
         raise RuntimeError("В portal_tokens найден пустой токен")
 
     print(f"Portal token loaded from DB (len={len(auth_data)})")
+
     return auth_data
 
 
 # ============================================================
-# PORTAL COLLECTION DIAGNOSTICS
+# OFFICIAL PORTAL COLLECTIONS API
 # ============================================================
 
-async def probe_portal_api(auth_data):
+def get_internal_collection_dicts():
     """
-    Проверяет известные варианты API-эндпоинтов.
-    Пытается извлечь пары название коллекции / ID.
+    Ищет словари коллекций во внутреннем модуле библиотеки.
+    Не предполагает, что collections_ids находится в root module.
     """
 
-    print("\n========== PROBE PORTAL API ==========")
-
-    headers = {
-        "authorization": auth_data,
-        "accept": "application/json",
-        "user-agent": "Mozilla/5.0",
-    }
-
-    discovered = {}
-
-    timeout = aiohttp.ClientTimeout(total=20)
+    dictionaries = []
 
     try:
-        async with aiohttp.ClientSession(
-            headers=headers,
-            timeout=timeout,
-        ) as session:
+        module = importlib.import_module(
+            "aportalsmp.utils.collections_ids"
+        )
 
-            for endpoint in PORTAL_ENDPOINTS:
-                url = PORTAL_BASE_URL + endpoint
+        print("Internal collections module:", module.__file__)
 
-                try:
-                    async with session.get(url) as response:
-                        status = response.status
-                        body = await response.text()
-
-                        print(f"\nGET {endpoint}")
-                        print(f"HTTP status: {status}")
-
-                        if status != 200:
-                            print(f"Ответ: {body[:300]}")
-                            continue
-
-                        try:
-                            data = await response.json(
-                                content_type=None
-                            )
-                        except Exception:
-                            print(
-                                "Ответ не является JSON: "
-                                f"{body[:300]}"
-                            )
-                            continue
-
-                        extracted = extract_collections(data)
-
-                        print(
-                            "Найдено пар коллекция/ID: "
-                            f"{len(extracted)}"
-                        )
-
-                        for name, collection_id in extracted.items():
-                            discovered[name] = collection_id
-                            print(
-                                f"  {name} -> {collection_id}"
-                            )
-
-                except Exception as error:
-                    print(f"Ошибка запроса: {error}")
+        for name, value in vars(module).items():
+            if isinstance(value, dict):
+                dictionaries.append((name, value))
 
     except Exception as error:
-        print(f"Ошибка подключения к Portal: {error}")
+        print(
+            "Не удалось импортировать "
+            "aportalsmp.utils.collections_ids:",
+            repr(error),
+        )
 
-    # Обновляем словарь библиотеки в памяти текущего запуска.
-    current = getattr(portals, "collections_ids", None)
+    return dictionaries
 
-    print("\n========== LIBRARY COLLECTIONS ==========")
-    print("collections_ids type:", type(current))
 
-    if isinstance(current, dict):
-        print("Коллекций до обновления:", len(current))
+def get_internal_collections():
+    """
+    Возвращает наиболее подходящий внутренний словарь.
+    """
 
-        for name, collection_id in discovered.items():
-            current[name] = collection_id
+    dictionaries = get_internal_collection_dicts()
 
-        print("Коллекций после обновления:", len(current))
+    if not dictionaries:
+        return None
+
+    preferred_names = (
+        "collections_ids",
+        "COLLECTIONS_IDS",
+        "collections",
+        "COLLECTIONS",
+    )
+
+    for preferred in preferred_names:
+        for name, value in dictionaries:
+            if name == preferred:
+                return value
+
+    # Если название переменной неизвестно,
+    # выбираем самый большой словарь.
+    dictionaries.sort(
+        key=lambda item: len(item[1]),
+        reverse=True,
+    )
+
+    return dictionaries[0][1]
+
+
+async def get_official_collections(auth_data):
+    """
+    Вызывает официальный метод portals.collections().
+    Возвращает исходный ответ API.
+    """
+
+    collections_func = getattr(portals, "collections", None)
+
+    if not callable(collections_func):
+        raise RuntimeError(
+            "В установленной библиотеке отсутствует "
+            "функция portals.collections()"
+        )
+
+    print("Вызываем portals.collections(limit=100, authData=...)")
+
+    result = collections_func(
+        limit=100,
+        authData=auth_data,
+    )
+
+    if inspect.isawaitable(result):
+        result = await result
+
+    return result
+
+
+async def refresh_portal_collections(auth_data):
+    """
+    Загружает коллекции официальным методом и пытается
+    обновить внутренний словарь библиотеки в памяти.
+    """
+
+    print("\n========== OFFICIAL COLLECTIONS API ==========")
+
+    try:
+        data = await get_official_collections(auth_data)
+
+    except Exception as error:
+        print("Ошибка portals.collections():", repr(error))
+        data = None
+
+    if data is None:
+        print("Официальный API не вернул данные.")
+        discovered = {}
+    else:
+        print("Response type:", type(data))
+
+        if isinstance(data, list):
+            print("Количество элементов:", len(data))
+
+            for item in data[:30]:
+                converted = object_to_dict(item)
+                print(converted if converted is not None else str(item))
+
+        elif isinstance(data, dict):
+            print("Ответ API:")
+            print(str(data)[:15000])
+
+        else:
+            print("Ответ API:")
+            print(str(data)[:15000])
+
+        discovered = extract_collections(data)
+
+    print("\nКоллекций извлечено из API:", len(discovered))
+
+    for name, collection_id in list(discovered.items())[:50]:
+        print(f"  {name} -> {collection_id}")
+
+    print("\n========== INTERNAL COLLECTIONS MODULE ==========")
+
+    internal_dicts = get_internal_collection_dicts()
+
+    if not internal_dicts:
+        print("Внутренние словари не найдены.")
+    else:
+        for name, dictionary in internal_dicts:
+            print(f"\nDictionary: {name}")
+            print("Count:", len(dictionary))
+
+            for key, value in list(dictionary.items())[:40]:
+                print(f"  {key}: {value}")
+
+    internal = get_internal_collections()
+
+    print("\n========== UPDATE COLLECTIONS ==========")
+
+    if isinstance(internal, dict):
+        print("Внутренний словарь найден.")
+        print("До обновления:", len(internal))
+
+        if discovered:
+            added = 0
+
+            for name, collection_id in discovered.items():
+                if name not in internal:
+                    added += 1
+
+                internal[name] = collection_id
+
+            print("Новых/обновлённых записей:", added)
+        else:
+            print(
+                "Нечего добавлять: официальный API "
+                "не вернул распознанных пар название/ID."
+            )
+
+        print("После обновления:", len(internal))
 
         for requested in [
             "Myth Mask",
@@ -374,7 +492,7 @@ async def probe_portal_api(auth_data):
         ]:
             resolved = resolve_collection_name(
                 requested,
-                current,
+                internal,
             )
 
             print(
@@ -382,20 +500,12 @@ async def probe_portal_api(auth_data):
                 f"{resolved if resolved else 'NOT FOUND'}"
             )
 
-        print("\nПервые 40 ключей collections_ids:")
-
-        for name in list(current.keys())[:40]:
-            print(" -", name)
-
     else:
-        print(
-            "В модуле нет collections_ids в виде словаря. "
-            "Нужно изучить API установленной версии."
-        )
+        print("Внутренний словарь коллекций не найден.")
 
-    print("========== END PROBE ==========\n")
+    print("========== END COLLECTION DIAGNOSTICS ==========\n")
 
-    return discovered
+    return internal
 
 
 # ============================================================
@@ -409,7 +519,7 @@ async def portal_search(alert, auth_data):
     min_price = float(alert.get("min_price_ton") or 0)
     max_price = float(alert.get("max_price_ton") or 999999)
 
-    collections = getattr(portals, "collections_ids", None)
+    collections = get_internal_collections()
 
     gift_name = ""
 
@@ -421,14 +531,14 @@ async def portal_search(alert, auth_data):
 
         if not resolved:
             available = (
-                list(collections.keys())[:30]
+                list(collections.keys())[:50]
                 if isinstance(collections, dict)
                 else []
             )
 
             raise RuntimeError(
                 f"Коллекция {collection!r} не найдена "
-                "в collections_ids. "
+                "во внутреннем словаре aportalsmp. "
                 f"Доступные коллекции: {available}"
             )
 
@@ -464,9 +574,6 @@ async def portal_search(alert, auth_data):
 # ============================================================
 
 async def finding_exists(user_id, item_id):
-    """
-    Проверяет, сохранялся ли этот NFT ранее для пользователя.
-    """
     result = (
         supabase.table("findings")
         .select("id")
@@ -575,7 +682,13 @@ async def main():
 
     print("\n========== CHECK aportalsmp ==========")
     print("Module file:", getattr(portals, "__file__", "unknown"))
-    print("Version:", getattr(portals, "__version__", "unknown"))
+
+    try:
+        version = importlib.metadata.version("faportalsmp")
+    except Exception:
+        version = "unknown"
+
+    print("Installed package version:", version)
 
     print("\nSearch signature:")
 
@@ -584,36 +697,30 @@ async def main():
     except Exception as error:
         print("Не удалось получить signature:", error)
 
-    collections = getattr(portals, "collections_ids", None)
+    collections_func = getattr(portals, "collections", None)
 
-    print("\ncollections_ids type:", type(collections))
+    print("\nCollections function:", callable(collections_func))
 
-    if isinstance(collections, dict):
-        print("collections_ids count:", len(collections))
-
-        for name in [
-            "Myth Mask",
-            "Мифическая маска",
-            "Chill Flame",
-            "Berry Box",
-        ]:
+    if callable(collections_func):
+        try:
             print(
-                f"{name}: "
-                f"{resolve_collection_name(name, collections) or 'NOT FOUND'}"
+                "Collections signature:",
+                inspect.signature(collections_func),
             )
-    else:
-        print("collections_ids не является словарём")
+        except Exception:
+            pass
 
     print("========== END CHECK ==========\n")
 
     try:
         auth_data = await get_portal_token()
+
     except Exception as error:
-        print(f"❌ Ошибка получения Portal authData: {error}")
+        print(f"Ошибка получения Portal authData: {error}")
         return
 
-    # Пробуем получить актуальные коллекции.
-    await probe_portal_api(auth_data)
+    # Получаем актуальные коллекции через официальный метод.
+    await refresh_portal_collections(auth_data)
 
     alerts_result = (
         supabase.table("user_alerts")
@@ -686,8 +793,6 @@ async def main():
                 if is_beauty and not beauty_type:
                     continue
 
-                # Фильтр монохромности требует отдельного
-                # подтверждения структуры объектов Portal.
                 saved = await save_finding(
                     owner_id,
                     alert,
@@ -699,32 +804,4 @@ async def main():
                     found_count += 1
 
             print(
-                f"[{owner_id}] новых находок: {found_count}"
-            )
-
-            # Одноразовый запрос выключаем только после
-            # успешного завершения вызова поиска.
-            if is_once:
-                (
-                    supabase.table("user_alerts")
-                    .update({"is_active": False})
-                    .eq("id", alert["id"])
-                    .execute()
-                )
-
-                print(
-                    f"[{owner_id}] Одноразовый запрос завершён"
-                )
-
-        except Exception as error:
-            print(
-                f"[{owner_id}] Portal API error: {error}"
-            )
-
-        await asyncio.sleep(0.5)
-
-    print("\n========== MONITOR FINISHED ==========")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+                f"[{owner_id}] новы
