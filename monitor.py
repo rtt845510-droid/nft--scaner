@@ -151,8 +151,8 @@ def readable_value(value):
 def find_nested_number(data, depth=0):
     """
     Ищет номер только по понятным названиям полей.
-    Не пытается интерпретировать случайные числовые
-    значения объекта как номер подарка.
+    Не интерпретирует случайные числовые значения
+    объекта как номер подарка.
     """
     if depth > 4:
         return None
@@ -196,8 +196,14 @@ def find_nested_number(data, depth=0):
 def get_number(gift):
     value = first_value(
         gift,
-        ("number", "gift_number", "serial_number", "serial",
-         "gift_num", "num"),
+        (
+            "number",
+            "gift_number",
+            "serial_number",
+            "serial",
+            "gift_num",
+            "num",
+        ),
     )
 
     if value is None:
@@ -963,7 +969,11 @@ def analyze_image_monochrome(image_bytes):
         return unknown_monochrome(
             "Ошибка декодирования или анализа изображения"
         )
-        async def download_image(photo_url):
+
+
+# ВАЖНО: download_image — отдельная функция верхнего уровня.
+# Она не находится внутри analyze_image_monochrome().
+async def download_image(photo_url):
     """
     Повторяет загрузку при сетевых ошибках и неполных ответах.
     Возвращает байты либо выбрасывает последнюю ошибку.
@@ -1753,7 +1763,8 @@ async def save_finding(
             item_id,
         )
         return False
-            number_text = (
+
+    number_text = (
         f"#{html.escape(str(number))}"
         if number is not None
         else "Не указан"
@@ -1835,20 +1846,8 @@ async def save_finding(
     )
 
     print(
-        "Telegram notification:",
-        "sent" if sent else "failed",
-        item_id,
-    )
-
-    print(
-        "Новая находка сохранена:",
-        item_id,
-    )
-
-    return True
-
-
-# ============================================================
+        "Telegram notification:"
+        # ============================================================
 # MAIN
 # ============================================================
 
@@ -2151,3 +2150,13 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+        "sent" if sent else "failed",
+        item_id,
+    )
+
+    print(
+        "Новая находка сохранена:",
+        item_id,
+    )
+
+    return True
