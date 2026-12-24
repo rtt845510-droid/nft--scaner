@@ -9,8 +9,7 @@ on:
 jobs:
   run-monitor:
     runs-on: ubuntu-latest
-
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -27,22 +26,27 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          pip install supabase aiohttp faportalsmp Pillow
+          python -m pip install supabase aiohttp faportalsmp Pillow
 
       - name: Check installed Portal library
         run: |
-          pip show faportalsmp
+          python -m pip show faportalsmp
           python -c "import aportalsmp; print('Module:', aportalsmp.__file__); print('Version:', getattr(aportalsmp, '__version__', 'unknown'))"
+
+      - name: Check monitor syntax
+        run: |
+          python -m py_compile monitor.py
+          echo "Python syntax check passed."
 
       - name: Run monitor
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
+          PYTHONUNBUFFERED: "1"
 
         run: |
           python monitor.py
