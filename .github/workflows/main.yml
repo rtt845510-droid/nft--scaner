@@ -3,7 +3,6 @@ name: Portal Monitor
 on:
   schedule:
     - cron: '*/5 * * * *'
-
   workflow_dispatch: {}
 
 jobs:
@@ -33,6 +32,13 @@ jobs:
           python -m pip show faportalsmp
           python -c "import aportalsmp; print('Module:', aportalsmp.__file__); print('Version:', getattr(aportalsmp, '__version__', 'unknown'))"
 
+      - name: Show code around syntax error
+        run: |
+          echo "===== monitor.py lines 1835-1865 ====="
+          nl -ba monitor.py | sed -n '1835,1865p'
+          echo "===== Last 40 lines ====="
+          nl -ba monitor.py | tail -40
+
       - name: Check monitor syntax
         run: |
           python -m py_compile monitor.py
@@ -47,6 +53,5 @@ jobs:
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
           PYTHONUNBUFFERED: "1"
-
         run: |
           python monitor.py
