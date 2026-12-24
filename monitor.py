@@ -6,7 +6,10 @@ import inspect
 import importlib
 import importlib.metadata
 import statistics
+import colorsys
+from collections import Counter
 from urllib.parse import urlparse
+from io import BytesIO
 
 import aiohttp
 import aportalsmp as portals
@@ -15,7 +18,6 @@ from supabase import create_client
 
 try:
     from PIL import Image
-    from io import BytesIO
     PIL_AVAILABLE = True
 except ImportError:
     PIL_AVAILABLE = False
@@ -44,6 +46,13 @@ SELL_FEE_RATE = max(0.0, min(SELL_FEE_RATE, 0.5))
 
 MAX_CROSS_COLLECTIONS = 6
 MIN_COMPARABLES = 3
+
+# Настройки анализа монохрома.
+MONO_BORDER_SIZE = 0.12
+MONO_COLOR_DISTANCE = 72
+MONO_MIN_MATCH_RATIO = 0.62
+MONO_MIN_FOREGROUND_RATIO = 0.025
+MONO_MAX_FOREGROUND_RATIO = 0.78
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -99,6 +108,7 @@ def to_dict(obj):
         if callable(method):
             try:
                 result = method()
+
                 if isinstance(result, dict):
                     return result
             except Exception:
@@ -139,11 +149,87 @@ def readable_value(value):
     return str(value)
 
 
+def nested_value(obj, names, max_depth=3):
+    """
+    Ищет значение в объекте и нескольких уровнях вложенности.
+    Не обходит произвольные бесконечные структуры.
+    """
+    if obj is None:
+        return None
+
+    direct = first_value(obj, names)
+
+    if direct is not None:
+        return direct
+
+    if max_depth <= 0:
+        return None
+
+    data = to_dict(obj)
+
+    if not isinstance(data, dict):
+        return None
+
+    for key, value in data.items():
+        if isinstance(value, dict):
+            result = nested_value(
+                value,
+                names,
+                max_depth - 1,
+            )
+
+            if result is not None:
+                return result
+
+    return None
+
+
 def get_number(gift):
-    return first_value(
+    """
+    В Portal номер NFT может приходить в:
+    external_collection_number или tg_id.
+    Дополнительно проверяем альтернативные названия.
+    """
+    value = nested_value(
         gift,
-        ("number", "gift_number", "serial_number", "num"),
+        (
+            "external_collection_number",
+            "tg_id",
+            "number",
+            "gift_number",
+            "serial_number",
+            "num",
+        ),
+        max_depth=4,
     )
+
+    if value is None:
+        return None
+
+    # Если номер пришёл объектом.
+    if not isinstance(value, (str, int, float)):
+        value = first_value(
+            value,
+            (
+                "external_collection_number",
+                "number",
+                "value",
+                "id",
+            ),
+        )
+
+    if value is None:
+        return None
+
+    text = str(value).strip()
+
+    if not text:
+        return None
+
+    # Номер должен быть числовым.
+    match = re.search(r"\d+", text)
+
+    return match.group(0) if match else None
 
 
 def get_model(gift):
@@ -151,6 +237,7 @@ def get_model(gift):
         gift,
         ("model", "model_name", "gift_model"),
     )
+
     return readable_value(value)
 
 
@@ -164,6 +251,7 @@ def get_backdrop(gift):
             "background_name",
         ),
     )
+
     return readable_value(value)
 
 
@@ -256,7 +344,6 @@ def get_number_analysis(number):
     score = 0
     patterns = []
 
-    # Низкий номер
     if n <= 10:
         score = max(score, 100)
         patterns.append("Очень низкий номер")
@@ -273,17 +360,14 @@ def get_number_analysis(number):
         score = max(score, 40)
         patterns.append("Номер до 1000")
 
-    # Все цифры одинаковые: 111, 7777
     if len(set(s)) == 1:
         score = max(score, 95)
         patterns.append("Repdigit")
 
-    # Палиндром: 121, 1221
     if len(s) >= 3 and s == s[::-1]:
         score = max(score, 85)
         patterns.append("Palindrome")
 
-    # Последовательность: 123, 4567
     digits = [int(x) for x in s]
 
     if len(digits) >= 3:
@@ -291,6 +375,7 @@ def get_number_analysis(number):
             digits[i + 1] - digits[i] == 1
             for i in range(len(digits) - 1)
         )
+
         descending = all(
             digits[i] - digits[i + 1] == 1
             for i in range(len(digits) - 1)
@@ -300,30 +385,27 @@ def get_number_analysis(number):
             score = max(score, 90)
             patterns.append("Sequence")
 
-    # Повторяющиеся пары: 1122, 7788
     if len(s) == 4 and s[0] == s[1] and s[2] == s[3]:
         score = max(score, 75)
         patterns.append("Double pairs")
 
-    # Две одинаковые цифры подряд
-    if any(s[i] == s[i + 1] for i in range(len(s) - 1)):
+    if any(
+        s[i] == s[i + 1]
+        for i in range(len(s) - 1)
+    ):
         score = max(score, 45)
         patterns.append("Repeated digits")
 
-    # Круглые номера
     if n % 1000 == 0:
         score = max(score, 85)
         patterns.append("Round 1000")
-
     elif n % 100 == 0:
         score = max(score, 70)
         patterns.append("Round 100")
-
     elif n % 10 == 0:
         score = max(score, 35)
         patterns.append("Round 10")
 
-    # Зеркальные пары
     if len(s) == 4 and s[0] == s[3] and s[1] == s[2]:
         score = max(score, 85)
         patterns.append("Mirror")
@@ -348,7 +430,10 @@ def get_number_analysis(number):
     ]
 
     selected = next(
-        (item for item in priority if item in patterns),
+        (
+            item for item in priority
+            if item in patterns
+        ),
         patterns[0] if patterns else "Special",
     )
 
@@ -379,7 +464,9 @@ async def get_portal_token():
                 result = await result
 
             if not isinstance(result, str) or not result.strip():
-                raise RuntimeError("update_auth вернул пустой токен")
+                raise RuntimeError(
+                    "update_auth вернул пустой токен"
+                )
 
             new_token = result.strip()
 
@@ -406,7 +493,10 @@ async def get_portal_token():
             return new_token
 
         except Exception as error:
-            print("Ошибка обновления Portal authData:", repr(error))
+            print(
+                "Ошибка обновления Portal authData:",
+                repr(error),
+            )
 
     response = (
         supabase.table("portal_tokens")
@@ -417,7 +507,9 @@ async def get_portal_token():
     )
 
     if not response.data or not response.data[0].get("token"):
-        raise RuntimeError("В portal_tokens нет рабочего токена")
+        raise RuntimeError(
+            "В portal_tokens нет рабочего токена"
+        )
 
     print("Используем сохранённый Portal token.")
     return response.data[0]["token"]
@@ -433,10 +525,17 @@ def get_internal_mapping():
             "aportalsmp.utils.collections_ids"
         )
     except Exception as error:
-        print("Ошибка импорта collections_ids:", repr(error))
+        print(
+            "Ошибка импорта collections_ids:",
+            repr(error),
+        )
         return None
 
-    preferred = getattr(module, "collections_ids", None)
+    preferred = getattr(
+        module,
+        "collections_ids",
+        None,
+    )
 
     if isinstance(preferred, dict):
         return preferred
@@ -447,7 +546,10 @@ def get_internal_mapping():
         if isinstance(value, dict)
     ]
 
-    return max(dictionaries, key=len) if dictionaries else None
+    return max(
+        dictionaries,
+        key=len,
+    ) if dictionaries else None
 
 
 def extract_collection_mapping(data):
@@ -483,13 +585,18 @@ def extract_collection_mapping(data):
                     walk(converted)
 
     walk(to_dict(data) or data)
+
     return result
 
 
 async def refresh_collections(auth_data):
     print("\n========== PORTAL COLLECTIONS ==========")
 
-    collections_func = getattr(portals, "collections", None)
+    collections_func = getattr(
+        portals,
+        "collections",
+        None,
+    )
 
     if callable(collections_func):
         try:
@@ -502,8 +609,12 @@ async def refresh_collections(auth_data):
                 data = await data
 
             discovered = extract_collection_mapping(data)
+
         except Exception as error:
-            print("Ошибка получения коллекций:", repr(error))
+            print(
+                "Ошибка получения коллекций:",
+                repr(error),
+            )
             discovered = {}
     else:
         discovered = {}
@@ -537,8 +648,15 @@ async def portal_search(alert, auth_data):
     collection = alert.get("collection_name") or ""
     background = alert.get("target_background") or ""
 
-    min_price = safe_float(alert.get("min_price_ton"), 0)
-    max_price = safe_float(alert.get("max_price_ton"), 999999)
+    min_price = safe_float(
+        alert.get("min_price_ton"),
+        0,
+    )
+
+    max_price = safe_float(
+        alert.get("max_price_ton"),
+        999999,
+    )
 
     mapping = get_internal_mapping()
     gift_name = ""
@@ -582,19 +700,94 @@ def color_distance(color_a, color_b):
     ) ** 0.5
 
 
-def average_color(pixels):
+def median_color(pixels):
     if not pixels:
         return None
 
-    count = len(pixels)
+    channels = [[], [], []]
+
+    for pixel in pixels:
+        for index in range(3):
+            channels[index].append(pixel[index])
 
     return tuple(
-        sum(pixel[channel] for pixel in pixels) // count
-        for channel in range(3)
+        int(statistics.median(channel))
+        for channel in channels
+    )
+
+
+def get_border_pixels(image):
+    width, height = image.size
+    pixels = image.load()
+
+    border_x = max(2, int(width * MONO_BORDER_SIZE))
+    border_y = max(2, int(height * MONO_BORDER_SIZE))
+
+    result = []
+
+    for y in range(height):
+        for x in range(width):
+            is_border = (
+                x < border_x
+                or x >= width - border_x
+                or y < border_y
+                or y >= height - border_y
+            )
+
+            if not is_border:
+                continue
+
+            r, g, b, alpha = pixels[x, y]
+
+            if alpha < 180:
+                continue
+
+            result.append((r, g, b))
+
+    return result
+
+
+def rgb_to_hsv(color):
+    return colorsys.rgb_to_hsv(
+        color[0] / 255,
+        color[1] / 255,
+        color[2] / 255,
+    )
+
+
+def hsv_color_distance(color_a, color_b):
+    """
+    Сравнение цветов в HSV.
+    Учитывает оттенок, насыщенность и яркость.
+    """
+    h1, s1, v1 = rgb_to_hsv(color_a)
+    h2, s2, v2 = rgb_to_hsv(color_b)
+
+    hue_delta = abs(h1 - h2)
+    hue_delta = min(hue_delta, 1 - hue_delta)
+
+    hue_component = hue_delta * 255
+    saturation_component = abs(s1 - s2) * 255
+    value_component = abs(v1 - v2) * 255
+
+    return (
+        hue_component * 0.55
+        + saturation_component * 0.25
+        + value_component * 0.20
     )
 
 
 def analyze_image_monochrome(image_bytes):
+    """
+    Консервативный анализ:
+    1. Определяем цвет фона по краям изображения.
+    2. Ищем пиксели, отличающиеся от фона.
+    3. Проверяем, какая доля объекта близка к цвету фона.
+    4. Не засчитываем изображения с недостаточной уверенностью.
+
+    Это эвристика, а не полноценная сегментация объекта.
+    """
+
     if not PIL_AVAILABLE:
         return {
             "is_monochrome": False,
@@ -604,76 +797,156 @@ def analyze_image_monochrome(image_bytes):
         }
 
     try:
-        image = Image.open(BytesIO(image_bytes)).convert("RGBA")
-        image.thumbnail((180, 180))
+        image = Image.open(
+            BytesIO(image_bytes)
+        ).convert("RGBA")
+
+        image.thumbnail((220, 220))
 
         width, height = image.size
 
-        if width < 20 or height < 20:
-            raise ValueError("Изображение слишком маленькое")
+        if width < 30 or height < 30:
+            raise ValueError(
+                "Изображение слишком маленькое"
+            )
 
         pixels = image.load()
 
-        object_pixels = []
-        background_pixels = []
+        # Цвет фона определяем по краям.
+        border_pixels = get_border_pixels(image)
+        background_color = median_color(border_pixels)
 
-        # Центральная зона считается примерной зоной подарка.
-        # Края используются как приблизительная зона фона.
-        x1 = int(width * 0.25)
-        x2 = int(width * 0.75)
-        y1 = int(height * 0.25)
-        y2 = int(height * 0.75)
+        if background_color is None:
+            raise ValueError(
+                "Не удалось определить цвет фона"
+            )
+
+        foreground_pixels = []
+
+        total_valid = 0
 
         for y in range(height):
             for x in range(width):
                 r, g, b, alpha = pixels[x, y]
 
-                if alpha < 100:
+                if alpha < 180:
                     continue
+
+                total_valid += 1
 
                 pixel = (r, g, b)
 
-                if x1 <= x <= x2 and y1 <= y <= y2:
-                    object_pixels.append(pixel)
-                else:
-                    background_pixels.append(pixel)
+                distance = color_distance(
+                    pixel,
+                    background_color,
+                )
 
-        object_color = average_color(object_pixels)
-        background_color = average_color(background_pixels)
+                # Пиксели, заметно отличающиеся от фона,
+                # считаем возможной частью объекта.
+                if distance > 42:
+                    foreground_pixels.append(pixel)
 
-        if object_color is None or background_color is None:
-            raise ValueError("Не удалось определить цвета")
+        if total_valid == 0:
+            raise ValueError(
+                "Нет непрозрачных пикселей"
+            )
 
-        distance = color_distance(
-            object_color,
-            background_color,
+        foreground_ratio = (
+            len(foreground_pixels) / total_valid
         )
 
-        # 0 — цвета сильно отличаются.
-        # 100 — средние цвета практически совпадают.
-        score = max(
-            0,
-            min(100, round(100 - distance / 4.42)),
+        # Слишком мало отличающихся пикселей:
+        # объект не удалось выделить.
+        if foreground_ratio < MONO_MIN_FOREGROUND_RATIO:
+            return {
+                "is_monochrome": False,
+                "score": 0,
+                "confidence": "low",
+                "reason": "Объект не удалось надёжно выделить",
+            }
+
+        # Почти всё изображение отличается от фона:
+        # фон мог быть определён неверно.
+        if foreground_ratio > MONO_MAX_FOREGROUND_RATIO:
+            return {
+                "is_monochrome": False,
+                "score": 0,
+                "confidence": "low",
+                "reason": "Не удалось надёжно отделить фон",
+            }
+
+        # Проверяем пиксели объекта:
+        # насколько они близки к цвету фона.
+        matching_pixels = 0
+        distances = []
+
+        for pixel in foreground_pixels:
+            distance = hsv_color_distance(
+                pixel,
+                background_color,
+            )
+
+            distances.append(distance)
+
+            if distance <= MONO_COLOR_DISTANCE:
+                matching_pixels += 1
+
+        match_ratio = (
+            matching_pixels / len(foreground_pixels)
         )
 
-        is_monochrome = score >= 78
+        median_distance = statistics.median(distances)
 
-        confidence = (
-            "medium" if score >= 78 or score <= 45
-            else "low"
+        # Чем больше пикселей объекта близки к фону,
+        # тем выше сходство.
+        score = round(match_ratio * 100)
+
+        # Дополнительное ограничение:
+        # если медианное различие слишком велико,
+        # подарок не может считаться монохромным.
+        is_monochrome = (
+            match_ratio >= MONO_MIN_MATCH_RATIO
+            and median_distance <= 85
         )
+
+        if is_monochrome:
+            confidence = (
+                "high" if match_ratio >= 0.78
+                else "medium"
+            )
+
+            reason = (
+                f"Совпадение цветов объекта и фона: "
+                f"{score}%"
+            )
+        else:
+            confidence = "medium"
+
+            reason = (
+                f"Недостаточное совпадение цветов: "
+                f"{score}%"
+            )
 
         return {
             "is_monochrome": is_monochrome,
             "score": score,
             "confidence": confidence,
-            "reason": (
-                f"Сходство цветов: {score}/100"
+            "reason": reason,
+            "foreground_ratio": round(
+                foreground_ratio,
+                3,
+            ),
+            "median_color_distance": round(
+                median_distance,
+                2,
             ),
         }
 
     except Exception as error:
-        print("Ошибка анализа изображения:", repr(error))
+        print(
+            "Ошибка анализа изображения:",
+            repr(error),
+        )
 
         return {
             "is_monochrome": False,
@@ -702,6 +975,7 @@ async def get_monochrome_analysis(photo_url, cache):
             "confidence": "none",
             "reason": "Pillow не установлен",
         }
+
         cache[photo_url] = result
         return result
 
@@ -719,10 +993,15 @@ async def get_monochrome_analysis(photo_url, cache):
 
                 image_bytes = await response.read()
 
-        result = analyze_image_monochrome(image_bytes)
+        result = analyze_image_monochrome(
+            image_bytes
+        )
 
     except Exception as error:
-        print("Не удалось скачать изображение:", repr(error))
+        print(
+            "Не удалось скачать изображение:",
+            repr(error),
+        )
 
         result = {
             "is_monochrome": False,
@@ -732,6 +1011,7 @@ async def get_monochrome_analysis(photo_url, cache):
         }
 
     cache[photo_url] = result
+
     return result
 
 
@@ -741,7 +1021,10 @@ async def get_monochrome_analysis(photo_url, cache):
 
 def get_lot_price(item):
     return safe_float(
-        first_value(item, ("price", "price_gram", "amount")),
+        first_value(
+            item,
+            ("price", "price_gram", "amount"),
+        ),
         0,
     )
 
@@ -757,7 +1040,10 @@ def get_floor_from_lots(lots):
         return None
 
     prices.sort()
-    return statistics.median(prices[:min(10, len(prices))])
+
+    return statistics.median(
+        prices[:min(10, len(prices))]
+    )
 
 
 async def search_collection_lots(
@@ -782,6 +1068,7 @@ async def search_collection_lots(
 
     try:
         lots = await run_portal_search(kwargs)
+
     except Exception as error:
         print(
             "Ошибка поиска коллекции",
@@ -801,7 +1088,6 @@ async def search_collection_lots(
         item_model = get_model(item)
         item_backdrop = get_backdrop(item)
 
-        # Не принимаем неизвестную модель за совпадение.
         if model:
             if not item_model:
                 continue
@@ -809,7 +1095,6 @@ async def search_collection_lots(
             if normalize(item_model) != normalize(model):
                 continue
 
-        # Не принимаем неизвестный фон за совпадение.
         if backdrop:
             if not item_backdrop:
                 continue
@@ -839,8 +1124,6 @@ async def search_comparables(
             "collections": [],
         }
 
-    # Для сравнения между коллекциями нужны
-    # известные модель и фон. Иначе аналоги ненадёжны.
     if not model or not backdrop:
         return {
             "prices": [],
@@ -855,7 +1138,9 @@ async def search_comparables(
         auth_data,
     )
 
-    target_floor = get_floor_from_lots(target_lots)
+    target_floor = get_floor_from_lots(
+        target_lots
+    )
 
     if not target_floor or target_floor <= 0:
         return {
@@ -867,7 +1152,6 @@ async def search_comparables(
     normalized_prices = []
     used_collections = []
 
-    # Сначала аналоги в той же коллекции.
     for item in target_lots:
         price = get_lot_price(item)
 
@@ -877,7 +1161,6 @@ async def search_comparables(
     if normalized_prices:
         used_collections.append(resolved)
 
-    # Если данных мало, проверяем другие коллекции.
     if len(normalized_prices) < MIN_COMPARABLES:
         other_collections = [
             name
@@ -915,14 +1198,13 @@ async def search_comparables(
             if len(other_lots) < MIN_COMPARABLES:
                 continue
 
-            other_floor = get_floor_from_lots(other_lots)
+            other_floor = get_floor_from_lots(
+                other_lots
+            )
 
             if not other_floor or other_floor <= 0:
                 continue
 
-            # Нормализация:
-            # сравниваем не сырые цены разных коллекций,
-            # а отношение цены лота к floor его коллекции.
             for item in other_lots:
                 price = get_lot_price(item)
 
@@ -933,7 +1215,9 @@ async def search_comparables(
                     price / other_floor
                 ) * target_floor
 
-                normalized_prices.append(normalized_price)
+                normalized_prices.append(
+                    normalized_price
+                )
 
             used_collections.append(other_name)
 
@@ -950,7 +1234,12 @@ async def search_comparables(
     }
 
 
-async def analyze_offer(gift, alert, auth_data, cache):
+async def analyze_offer(
+    gift,
+    alert,
+    auth_data,
+    cache,
+):
     purchase_price = get_lot_price(gift)
 
     collection = get_collection(gift, alert)
@@ -976,11 +1265,6 @@ async def analyze_offer(gift, alert, auth_data, cache):
     result = cache[cache_key]
     prices = result["prices"]
 
-    item_id = str(field(gift, "id", "") or "")
-
-    # Убираем сам лот из сравнения.
-    # В ответах Portal ID может отсутствовать,
-    # поэтому дополнительно исключить его не всегда возможно.
     if len(prices) < MIN_COMPARABLES:
         return {
             "reliable": False,
@@ -994,8 +1278,13 @@ async def analyze_offer(gift, alert, auth_data, cache):
         }
 
     resale_price = statistics.median(prices)
+
     gross_profit = resale_price - purchase_price
-    net_sale = resale_price * (1 - SELL_FEE_RATE)
+
+    net_sale = resale_price * (
+        1 - SELL_FEE_RATE
+    )
+
     net_profit = net_sale - purchase_price
 
     roi = (
@@ -1018,7 +1307,10 @@ async def analyze_offer(gift, alert, auth_data, cache):
 
 def analysis_text(analysis):
     if not analysis or not analysis.get("reliable"):
-        count = (analysis or {}).get("sample", 0)
+        count = (analysis or {}).get(
+            "sample",
+            0,
+        )
 
         return (
             "📊 <b>Анализ рынка</b>\n"
@@ -1049,7 +1341,11 @@ def analysis_text(analysis):
         else "Комиссия не учтена"
     )
 
-    roi_text = f"{roi:+.1f}%" if roi is not None else "—"
+    roi_text = (
+        f"{roi:+.1f}%"
+        if roi is not None
+        else "—"
+    )
 
     source_names = analysis.get("collections") or []
     source_text = ", ".join(source_names[:4]) or "—"
@@ -1065,10 +1361,7 @@ def analysis_text(analysis):
         f"{fee_note}\n\n"
         f"<b>{verdict}</b>\n"
         "<i>Это цены объявлений, а не подтверждённые сделки.</i>"
-    )
-
-
-# ============================================================
+    )# ============================================================
 # TELEGRAM
 # ============================================================
 
@@ -1103,7 +1396,10 @@ async def telegram_request(method, payload):
                 return False
 
             if not data.get("ok"):
-                print("Telegram API error:", data)
+                print(
+                    "Telegram API error:",
+                    data,
+                )
                 return False
 
             return True
@@ -1140,7 +1436,10 @@ async def send_telegram(
         if keyboard:
             payload["reply_markup"] = keyboard
 
-        sent = await telegram_request("sendPhoto", payload)
+        sent = await telegram_request(
+            "sendPhoto",
+            payload,
+        )
 
         if sent:
             return True
@@ -1154,8 +1453,13 @@ async def send_telegram(
     if keyboard:
         payload["reply_markup"] = keyboard
 
-    return await telegram_request("sendMessage", payload)
-    # ============================================================
+    return await telegram_request(
+        "sendMessage",
+        payload,
+    )
+
+
+# ============================================================
 # FINDINGS
 # ============================================================
 
@@ -1181,7 +1485,9 @@ async def save_finding(
     auth_data,
     analysis_cache,
 ):
-    item_id = str(field(gift, "id", "") or "")
+    item_id = str(
+        field(gift, "id", "") or ""
+    )
 
     if not item_id:
         print("Пропущен лот без ID.")
@@ -1194,16 +1500,25 @@ async def save_finding(
     price = get_lot_price(gift)
 
     name = readable_value(
-        first_value(gift, ("name", "title"))
+        first_value(
+            gift,
+            ("name", "title"),
+        )
     ) or item_id
 
-    collection_name = get_collection(gift, alert)
+    collection_name = get_collection(
+        gift,
+        alert,
+    )
+
     number = get_number(gift)
     model = get_model(gift)
     backdrop = get_backdrop(gift)
     photo = get_image_url(gift)
 
-    item_url = f"https://t.me/portals?startapp=gift_{item_id}"
+    item_url = (
+        f"https://t.me/portals?startapp=gift_{item_id}"
+    )
 
     beauty_type = (
         number_analysis.get("type")
@@ -1217,12 +1532,34 @@ async def save_finding(
     )
 
     print("Gift:", name)
+    print("Item ID:", item_id)
     print("Number:", number or "—")
-    print("Number score:", (number_analysis or {}).get("score", 0))
+    print(
+        "Number score:",
+        (number_analysis or {}).get("score", 0),
+    )
     print("Model:", model or "—")
     print("Backdrop:", backdrop or "—")
     print("Monochrome:", is_monochrome)
-    print("Monochrome score:", (monochrome_analysis or {}).get("score", 0))
+    print(
+        "Monochrome score:",
+        (monochrome_analysis or {}).get("score", 0),
+    )
+    print(
+        "Monochrome confidence:",
+        (monochrome_analysis or {}).get(
+            "confidence",
+            "none",
+        ),
+    )
+
+    if number is None:
+        data = to_dict(gift) or {}
+
+        print(
+            "DEBUG: поля объекта без номера:",
+            list(data.keys())[:60],
+        )
 
     try:
         analysis = await analyze_offer(
@@ -1231,15 +1568,19 @@ async def save_finding(
             auth_data,
             analysis_cache,
         )
+
     except Exception as error:
-        print("Market analysis error:", repr(error))
+        print(
+            "Market analysis error:",
+            repr(error),
+        )
 
         analysis = {
             "reliable": False,
             "sample": 0,
         }
 
-    # Используем только уже существующие колонки Supabase.
+    # Используем только существующие колонки Supabase.
     payload = {
         "user_id": str(user_id),
         "collection_name": collection_name,
@@ -1260,7 +1601,10 @@ async def save_finding(
     )
 
     if not response.data:
-        print("Supabase не подтвердил сохранение:", item_id)
+        print(
+            "Supabase не подтвердил сохранение:",
+            item_id,
+        )
         return False
 
     number_text = (
@@ -1293,6 +1637,12 @@ async def save_finding(
         else "Нет / не подтверждено"
     )
 
+    mono_reason = (
+        monochrome_analysis.get("reason", "")
+        if monochrome_analysis
+        else ""
+    )
+
     message = (
         "🎁 <b>NEXO | Найден NFT-подарок</b>\n\n"
         f"<b>{html.escape(str(name))}</b>\n"
@@ -1303,10 +1653,12 @@ async def save_finding(
         f"💰 Цена покупки: <b>{price:.2f} GRAM</b>\n\n"
         "🎨 <b>Анализ внешнего вида</b>\n"
         f"Монохром: <b>{mono_status}</b>\n"
-        f"Сходство цветов: {mono_score}/100\n\n"
+        f"Сходство цветов: {mono_score}/100\n"
+        f"<i>{html.escape(str(mono_reason))}</i>\n\n"
         "🔢 <b>Анализ номера</b>\n"
         f"Оценка номера: <b>{number_score}/100</b>\n"
-        f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}\n\n"
+        f"Особенность: "
+        f"{html.escape(str(number_reason or 'Обычный номер'))}\n\n"
         f"{analysis_text(analysis)}"
     )
 
@@ -1329,7 +1681,11 @@ async def save_finding(
         item_id,
     )
 
-    print("Новая находка сохранена:", item_id)
+    print(
+        "Новая находка сохранена:",
+        item_id,
+    )
+
     return True
 
 
@@ -1343,23 +1699,38 @@ async def main():
     print("======================================")
 
     try:
-        version = importlib.metadata.version("faportalsmp")
+        version = importlib.metadata.version(
+            "faportalsmp"
+        )
     except Exception:
         version = "unknown"
 
     print("faportalsmp version:", version)
-    print("Portal module:", getattr(portals, "__file__", "unknown"))
-    print("Sell fee:", f"{SELL_FEE_RATE * 100:.1f}%")
+    print(
+        "Portal module:",
+        getattr(portals, "__file__", "unknown"),
+    )
+    print(
+        "Sell fee:",
+        f"{SELL_FEE_RATE * 100:.1f}%",
+    )
     print("Pillow available:", PIL_AVAILABLE)
 
     try:
-        print("Search signature:", inspect.signature(portals.search))
+        print(
+            "Search signature:",
+            inspect.signature(portals.search),
+        )
     except Exception as error:
-        print("Search signature unavailable:", repr(error))
+        print(
+            "Search signature unavailable:",
+            repr(error),
+        )
 
     # Авторизация Portal.
     try:
         auth_data = await get_portal_token()
+
     except Exception as error:
         print("AUTH ERROR:", repr(error))
         return
@@ -1379,7 +1750,10 @@ async def main():
         alerts = response.data or []
 
     except Exception as error:
-        print("Supabase alerts error:", repr(error))
+        print(
+            "Supabase alerts error:",
+            repr(error),
+        )
         return
 
     if not alerts:
@@ -1396,9 +1770,17 @@ async def main():
         owner_id = str(alert["user_id"])
         alert_id = alert["id"]
 
-        is_once = bool(alert.get("is_once"))
-        is_beauty = bool(alert.get("is_beauty"))
-        wants_monochrome = bool(alert.get("is_monochrome"))
+        is_once = bool(
+            alert.get("is_once")
+        )
+
+        is_beauty = bool(
+            alert.get("is_beauty")
+        )
+
+        wants_monochrome = bool(
+            alert.get("is_monochrome")
+        )
 
         min_price = safe_float(
             alert.get("min_price_ton"),
@@ -1418,15 +1800,26 @@ async def main():
         )
 
         try:
-            lots = await portal_search(alert, auth_data)
+            # Если Portal вернёт ошибку, одноразовый
+            # запрос останется активным.
+            lots = await portal_search(
+                alert,
+                auth_data,
+            )
 
-            print("Получено лотов:", len(lots))
+            print(
+                "Получено лотов:",
+                len(lots),
+            )
 
             found_count = 0
             checked_count = 0
 
             for gift in lots:
-                item_id = field(gift, "id")
+                item_id = field(
+                    gift,
+                    "id",
+                )
 
                 if not item_id:
                     continue
@@ -1439,11 +1832,16 @@ async def main():
                 checked_count += 1
 
                 # Анализ красивого номера.
+                number = get_number(gift)
+
                 number_analysis = get_number_analysis(
-                    get_number(gift)
+                    number
                 )
 
-                if is_beauty and number_analysis["score"] < 45:
+                if (
+                    is_beauty
+                    and number_analysis["score"] < 45
+                ):
                     continue
 
                 # Анализ монохрома.
@@ -1477,11 +1875,20 @@ async def main():
 
                 await asyncio.sleep(0.3)
 
-            print("Проверено лотов:", checked_count)
-            print("Новых находок:", found_count)
+            print(
+                "Проверено лотов:",
+                checked_count,
+            )
 
-            # Одноразовый запрос выключается после успешного поиска.
-            if is_once:
+            print(
+                "Новых находок:",
+                found_count,
+            )
+
+            # Одноразовый запрос отключаем только тогда,
+            # когда Portal действительно вернул лоты
+            # и обработка завершилась без ошибки.
+            if is_once and len(lots) > 0:
                 (
                     supabase.table("user_alerts")
                     .update({"is_active": False})
@@ -1489,7 +1896,15 @@ async def main():
                     .execute()
                 )
 
-                print("Одноразовый запрос завершён.")
+                print(
+                    "Одноразовый запрос завершён."
+                )
+
+            elif is_once:
+                print(
+                    "Одноразовый запрос оставлен активным: "
+                    "Portal не вернул лоты."
+                )
 
         except Exception as error:
             print(
@@ -1497,11 +1912,18 @@ async def main():
                 repr(error),
             )
 
+            if is_once:
+                print(
+                    "Одноразовый запрос сохранён: "
+                    "поиск завершился ошибкой."
+                )
+
         await asyncio.sleep(0.5)
 
-    print("\n========== MONITOR FINISHED ==========")
+    print(
+        "\n========== MONITOR FINISHED =========="
+    )
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-    
