@@ -1846,8 +1846,18 @@ async def save_finding(
     )
 
     print(
-        "Telegram notification:"
-        # ============================================================
+        "Telegram notification:",
+        "sent" if sent else "failed",
+        item_id,
+    )
+
+    print(
+        "Новая находка сохранена:",
+        item_id,
+    )
+
+    return True
+    # ============================================================
 # MAIN
 # ============================================================
 
@@ -2150,13 +2160,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-        "sent" if sent else "failed",
-        item_id,
-    )
-
-    print(
-        "Новая находка сохранена:",
-        item_id,
-    )
-
-    return True
