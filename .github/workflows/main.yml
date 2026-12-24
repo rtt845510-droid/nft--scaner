@@ -27,7 +27,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          pip install supabase aiohttp faportalsmp
+          pip install supabase aiohttp faportalsmp Pillow
 
       - name: Check installed Portal library
         run: |
