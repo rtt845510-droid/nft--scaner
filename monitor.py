@@ -325,7 +325,7 @@ def get_number_analysis(number):
         ascending = all(digits[i + 1] - digits[i] == 1 for i in range(length - 1))
         descending = all(digits[i] - digits[i + 1] == 1 for i in range(length - 1))
         if ascending or descending:
-                        score = max(score, 92)
+            score = max(score, 92)
             patterns.append("Последовательность")
     if length >= 4 and length % 2 == 0:
         half = length // 2
@@ -651,7 +651,7 @@ def _edge_coordinates(width, height, thickness):
 
 
 def _background_model(image):
-        """Выбирает плоскую или bilinear-модель фона по ошибке на краях."""
+    """Выбирает плоскую или bilinear-модель фона по ошибке на краях."""
     width, height = image.size
     thickness = max(3, int(min(width, height) * MONO_BORDER_RATIO))
     rgb_pixels = image.load()
@@ -977,7 +977,7 @@ def analyze_image_monochrome(image_bytes):
 
 async def download_image(photo_url):
     """Повторяет загрузку при сетевых ошибках и неполных ответах."""
-        timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
+    timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
     last_error = None
 
     for attempt in range(1, IMAGE_DOWNLOAD_ATTEMPTS + 1):
@@ -1302,7 +1302,7 @@ async def send_telegram(chat_id, message, item_url=None, photo_url=None):
                 {"text": "🛒 Открыть Portal", "url": item_url}
             ]]
         }
-            if photo_url:
+    if photo_url:
         photo_payload = {
             "chat_id": chat_id,
             "photo": photo_url,
