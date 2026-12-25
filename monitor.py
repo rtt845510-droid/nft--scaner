@@ -161,8 +161,8 @@ def find_nested_number(data, depth=0):
 
     if isinstance(data, dict):
         preferred = (
-            "number", "gift_number", "serial_number",
-            "serial", "gift_num", "num",
+            "external_collection_number", "number", "gift_number",
+            "serial_number", "serial", "gift_num", "num",
         )
         for key in preferred:
             value = data.get(key)
@@ -189,7 +189,7 @@ def find_nested_number(data, depth=0):
 def get_number(gift):
     value = first_value(
         gift,
-        ("number", "gift_number", "serial_number", "serial", "gift_num", "num"),
+        ("external_collection_number", "number", "gift_number", "serial_number", "serial", "gift_num", "num"),
     )
     if value is None:
         data = to_dict(gift)
