@@ -153,6 +153,7 @@ def readable_value(value):
 
     return str(value)
 
+
 def find_nested_number(data, depth=0):
     """Ищет номер только по понятным названиям полей."""
     if depth > 4:
@@ -324,7 +325,7 @@ def get_number_analysis(number):
         ascending = all(digits[i + 1] - digits[i] == 1 for i in range(length - 1))
         descending = all(digits[i] - digits[i + 1] == 1 for i in range(length - 1))
         if ascending or descending:
-            score = max(score, 92)
+                        score = max(score, 92)
             patterns.append("Последовательность")
     if length >= 4 and length % 2 == 0:
         half = length // 2
@@ -372,6 +373,7 @@ def get_number_analysis(number):
     selected = next((item for item in priority if item in patterns),
                     patterns[0] if patterns else "Особенный номер")
     return {"type": selected, "score": score, "reason": ", ".join(patterns)}
+
 
 # ============================================================
 # PORTAL AUTH
@@ -486,6 +488,7 @@ async def refresh_collections(auth_data):
     print("Коллекций доступно:", len(mapping))
     print("========== END COLLECTIONS ==========\n")
     return mapping
+
 
 # ============================================================
 # PORTAL SEARCH
@@ -648,7 +651,7 @@ def _edge_coordinates(width, height, thickness):
 
 
 def _background_model(image):
-    """Выбирает плоскую или bilinear-модель фона по ошибке на краях."""
+        """Выбирает плоскую или bilinear-модель фона по ошибке на краях."""
     width, height = image.size
     thickness = max(3, int(min(width, height) * MONO_BORDER_RATIO))
     rgb_pixels = image.load()
@@ -806,7 +809,8 @@ def analyze_image_monochrome(image_bytes):
 
         if width < 48 or height < 48:
             return unknown_monochrome("Изображение слишком маленькое")
-alpha = rgba.getchannel("A")
+
+        alpha = rgba.getchannel("A")
         alpha_values = list(alpha.getdata())
         opaque_ratio = sum(1 for value in alpha_values if value >= 180) / max(1, len(alpha_values))
 
@@ -973,7 +977,7 @@ alpha = rgba.getchannel("A")
 
 async def download_image(photo_url):
     """Повторяет загрузку при сетевых ошибках и неполных ответах."""
-    timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
+        timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
     last_error = None
 
     for attempt in range(1, IMAGE_DOWNLOAD_ATTEMPTS + 1):
@@ -1031,6 +1035,7 @@ async def get_monochrome_analysis(photo_url, cache):
         )
     cache[photo_url] = result
     return result
+
 
 # ============================================================
 # MARKET ANALYSIS
@@ -1265,6 +1270,7 @@ def analysis_text(analysis):
         "<i>Это цены активных объявлений, а не подтверждённые сделки.</i>"
     )
 
+
 # ============================================================
 # TELEGRAM
 # ============================================================
@@ -1296,8 +1302,7 @@ async def send_telegram(chat_id, message, item_url=None, photo_url=None):
                 {"text": "🛒 Открыть Portal", "url": item_url}
             ]]
         }
-
-    if photo_url:
+            if photo_url:
         photo_payload = {
             "chat_id": chat_id,
             "photo": photo_url,
@@ -1623,5 +1628,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-
