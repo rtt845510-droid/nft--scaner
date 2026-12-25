@@ -1311,25 +1311,19 @@ async def send_telegram(chat_id, message, item_url=None, photo_url=None):
                 {"text": "🛒 Открыть Portal", "url": item_url}
             ]]
         }
+
     if photo_url:
+        # Фото и весь текст отправляются одним сообщением через caption.
+        # Telegram допускает до 1024 символов в подписи к фотографии.
         photo_payload = {
             "chat_id": chat_id,
             "photo": photo_url,
-            "caption": "🎁 <b>LOOTIX | Найден NFT-подарок</b>",
+            "caption": message,
             "parse_mode": "HTML",
         }
         if keyboard:
             photo_payload["reply_markup"] = keyboard
-        sent_photo = await telegram_request("sendPhoto", photo_payload)
-        if sent_photo:
-            message_payload = {
-                "chat_id": chat_id,
-                "text": message,
-                "parse_mode": "HTML",
-            }
-            if keyboard:
-                message_payload["reply_markup"] = keyboard
-            return await telegram_request("sendMessage", message_payload)
+        return await telegram_request("sendPhoto", photo_payload)
 
     payload = {"chat_id": chat_id, "text": message, "parse_mode": "HTML"}
     if keyboard:
@@ -1451,25 +1445,21 @@ async def save_finding(
             f"\nΔE основного цвета: {html.escape(str(monochrome_analysis.get('dominant_delta_e', '—')))}"
         )
 
+    # Короткая подпись гарантированно помещается в лимит Telegram для фото.
     message = (
         "🎁 <b>LOOTIX | Найден NFT-подарок</b>\n\n"
         f"<b>{html.escape(str(name))}</b>\n"
         f"Коллекция: {html.escape(str(collection_name))}\n"
         f"Номер: <b>{number_text}</b>\n"
         f"Модель: {html.escape(str(model or '—'))}\n"
-        f"Фон: {html.escape(str(backdrop or '—'))}\n\n"
-        f"💰 Цена покупки: <b>{price:.2f} GRAM</b>\n\n"
-        "🎨 <b>Анализ внешнего вида</b>\n"
-        f"Монохром: <b>{mono_status}</b>\n"
-        f"Сходство цветов: {mono_score}/100\n"
-        f"Уверенность анализа: {confidence_text}{extra_mono}\n\n"
-        "🔢 <b>Анализ номера</b>\n"
-        f"Оценка номера: <b>{number_score}/100</b>\n"
-        f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}\n\n"
-        f"{analysis_text(analysis)}"
+        f"Фон: {html.escape(str(backdrop or '—'))}\n"
+        f"Цена покупки: <b>{price:.2f} GRAM</b>\n"
+        f"Монохром: <b>{mono_status}</b> ({mono_score}/100)\n"
+        f"Номер — оценка: <b>{number_score}/100</b>\n"
+        f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}"
     )
     if beauty_type:
-        message += f"\n\n✨ Особенный номер: <b>{html.escape(str(beauty_type))}</b>"
+        message += f"\n✨ Особенный номер: <b>{html.escape(str(beauty_type))}</b>"
 
     sent = await send_telegram(
         user_id, message, item_url=item_url, photo_url=photo or None
