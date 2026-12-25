@@ -728,9 +728,11 @@ def _color_match_score(color_a, color_b):
     chroma_delta = ((lab_a[1] - lab_b[1]) ** 2 + (lab_a[2] - lab_b[2]) ** 2) ** 0.5
     chroma_score = max(0.0, 100.0 - chroma_delta * 1.15)
 
-    # Тон — главный признак; насыщенность помогает отсеивать другой цвет,
-    # а chroma даёт дополнительную защиту от ложных совпадений.
-    score = hue_score * 0.60 + saturation_score * 0.25 + chroma_score * 0.15
+    # Для монохрома важнее общий Hue, а не одинаковая насыщенность:
+    # пастельный объект на насыщенном фоне может иметь тот же оттенок.
+    # Сатурация и Lab-chroma остаются слабыми дополнительными признаками,
+    # чтобы не отбрасывать светлые/тёмные варианты одного цвета.
+    score = hue_score * 0.85 + saturation_score * 0.10 + chroma_score * 0.05
     return max(0.0, min(100.0, score)), delta
 
 
@@ -927,9 +929,12 @@ def analyze_image_monochrome(image_bytes):
         )
         median_score = _percentile(pixel_scores, 50)
         lower_score = _percentile(pixel_scores, 30)
+        # Не используем Delta E как жёсткий пиксельный фильтр:
+        # он сильно зависит от яркости/насыщенности и ломает пастельные оттенки.
+        # Считаем долю пикселей с близким цветовым тоном.
         similar_fraction = sum(
-            1 for value in pixel_deltas if value <= MONO_SIMILAR_DELTA_E
-        ) / max(1, len(pixel_deltas))
+            1 for value in pixel_scores if value >= 72.0
+        ) / max(1, len(pixel_scores))
 
         # Средний цвет не решает всё: медиана пикселей, нижний квантиль
         # и доля пикселей в допустимом цветном диапазоне защищают от выбросов.
