@@ -696,32 +696,41 @@ def _background_at(model, x, y, width, height):
 
 
 def _color_match_score(color_a, color_b):
-    """Комплексное сходство: Lab/DeltaE + оттенок + насыщенность."""
+    """
+    Сравнивает именно цветовой тон, а не абсолютную яркость.
+
+    У монохромного подарка объект может быть заметно светлее/темнее фона
+    из-за бликов, теней и объёма. Поэтому полная Delta E (включая L*)
+    не должна доминировать над оценкой. Для цветных областей главные
+    признаки — круговая разница Hue и близость насыщенности.
+    """
     delta = _delta_e(color_a, color_b)
-
-    if delta <= 8:
-        delta_score = 100.0
-    elif delta <= 18:
-        delta_score = 100.0 - (delta - 8) * 2.0
-    elif delta <= 35:
-        delta_score = 80.0 - (delta - 18) * 2.0
-    else:
-        delta_score = max(0.0, 46.0 - (delta - 35) * 1.3)
-
     hsv_a = colorsys.rgb_to_hsv(*(channel / 255.0 for channel in color_a))
     hsv_b = colorsys.rgb_to_hsv(*(channel / 255.0 for channel in color_b))
+
     hue_gap = abs(hsv_a[0] - hsv_b[0])
     hue_gap = min(hue_gap, 1.0 - hue_gap)
-    saturation_average = (hsv_a[1] + hsv_b[1]) / 2
+    sat_a, sat_b = hsv_a[1], hsv_b[1]
+    saturation_average = (sat_a + sat_b) / 2.0
 
-    # Для серого/почти белого/чёрного оттенок ненадёжен — не штрафуем за него.
-    if saturation_average < 0.12:
+    # Hue надёжен, когда хотя бы один из цветов достаточно насыщенный.
+    # Белые блики/серые тени не должны получать случайный штраф по Hue.
+    if saturation_average < 0.10:
         hue_score = 100.0
     else:
-        hue_score = max(0.0, 100.0 - hue_gap * 200.0)
+        hue_score = max(0.0, 100.0 - hue_gap * 360.0)
 
-    saturation_score = max(0.0, 100.0 - abs(hsv_a[1] - hsv_b[1]) * 100.0)
-    score = delta_score * 0.78 + hue_score * 0.12 + saturation_score * 0.10
+    saturation_score = max(0.0, 100.0 - abs(sat_a - sat_b) * 100.0)
+
+    # Сравниваем только цветность Lab (a*, b*), исключая яркость L*.
+    lab_a = _rgb_to_lab(color_a)
+    lab_b = _rgb_to_lab(color_b)
+    chroma_delta = ((lab_a[1] - lab_b[1]) ** 2 + (lab_a[2] - lab_b[2]) ** 2) ** 0.5
+    chroma_score = max(0.0, 100.0 - chroma_delta * 1.15)
+
+    # Тон — главный признак; насыщенность помогает отсеивать другой цвет,
+    # а chroma даёт дополнительную защиту от ложных совпадений.
+    score = hue_score * 0.60 + saturation_score * 0.25 + chroma_score * 0.15
     return max(0.0, min(100.0, score)), delta
 
 
@@ -1571,6 +1580,19 @@ async def main():
                     photo, monochrome_cache
                 )
                 mono_value = monochrome_analysis.get("is_monochrome")
+
+                print(
+                    "MONO DEBUG:",
+                    "gift=", item_id,
+                    "name=", readable_value(first_value(gift, ("name", "title"))) or "—",
+                    "verdict=", "YES" if mono_value is True else "NO" if mono_value is False else "UNKNOWN",
+                    "score=", monochrome_analysis.get("score", 0),
+                    "confidence=", monochrome_analysis.get("confidence", "none"),
+                    "reason=", monochrome_analysis.get("reason", ""),
+                    "delta_e=", monochrome_analysis.get("dominant_delta_e", "—"),
+                    "similar_pixels=", monochrome_analysis.get("similar_pixel_ratio", "—"),
+                    "segmentation=", monochrome_analysis.get("segmentation", "—"),
+                )
 
                 if wants_monochrome:
                     if mono_value is None:
