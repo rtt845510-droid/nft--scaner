@@ -713,26 +713,25 @@ def _color_match_score(color_a, color_b):
     sat_a, sat_b = hsv_a[1], hsv_b[1]
     saturation_average = (sat_a + sat_b) / 2.0
 
-    # Hue надёжен, когда хотя бы один из цветов достаточно насыщенный.
-    # Белые блики/серые тени не должны получать случайный штраф по Hue.
+    # Монохром — это не просто соседние оттенки одного Hue.
+    # Сравниваем Hue, насыщенность и Lab-chroma, но игнорируем яркость L*:
+    # блики и тени допустимы, заметно другая цветность — уже нет.
     if saturation_average < 0.10:
         hue_score = 100.0
     else:
         hue_score = max(0.0, 100.0 - hue_gap * 360.0)
 
-    saturation_score = max(0.0, 100.0 - abs(sat_a - sat_b) * 100.0)
+    saturation_score = max(0.0, 100.0 - abs(sat_a - sat_b) * 150.0)
 
     # Сравниваем только цветность Lab (a*, b*), исключая яркость L*.
     lab_a = _rgb_to_lab(color_a)
     lab_b = _rgb_to_lab(color_b)
     chroma_delta = ((lab_a[1] - lab_b[1]) ** 2 + (lab_a[2] - lab_b[2]) ** 2) ** 0.5
-    chroma_score = max(0.0, 100.0 - chroma_delta * 1.15)
+    chroma_score = max(0.0, 100.0 - chroma_delta * 1.8)
 
-    # Для монохрома важнее общий Hue, а не одинаковая насыщенность:
-    # пастельный объект на насыщенном фоне может иметь тот же оттенок.
-    # Сатурация и Lab-chroma остаются слабыми дополнительными признаками,
-    # чтобы не отбрасывать светлые/тёмные варианты одного цвета.
-    score = hue_score * 0.85 + saturation_score * 0.10 + chroma_score * 0.05
+    # Сильный вес цветности не позволяет принять просто гармонирующие цвета
+    # за монохром. Яркость по-прежнему не участвует в штрафе.
+    score = hue_score * 0.55 + saturation_score * 0.20 + chroma_score * 0.25
     return max(0.0, min(100.0, score)), delta
 
 
@@ -927,10 +926,31 @@ def analyze_image_monochrome(image_bytes):
             hsv_bg = colorsys.rgb_to_hsv(*(channel / 255.0 for channel in bg_color))
             hue_gap = abs(hsv_obj[0] - hsv_bg[0])
             hue_gap = min(hue_gap, 1.0 - hue_gap)
-            sat_avg = (hsv_obj[1] + hsv_bg[1]) / 2.0
-            if sat_avg >= 0.20 and hue_gap > 0.075:
+            sat_obj = hsv_obj[1]
+            sat_bg = hsv_bg[1]
+            sat_avg = (sat_obj + sat_bg) / 2.0
+
+            lab_obj = _rgb_to_lab(color)
+            lab_bg = _rgb_to_lab(bg_color)
+            chroma_gap = (
+                (lab_obj[1] - lab_bg[1]) ** 2
+                + (lab_obj[2] - lab_bg[2]) ** 2
+            ) ** 0.5
+            saturation_gap = abs(sat_obj - sat_bg)
+
+            # Не штрафуем почти серые блики/тени: Hue у них нестабилен.
+            # Но если оба участка цветные, учитываем не только Hue,
+            # но и отличие насыщенности/цветности. Это отделяет монохром
+            # от двух разных, просто гармонирующих между собой цветов.
+            both_colored = min(sat_obj, sat_bg) >= 0.22
+            hue_mismatch = both_colored and hue_gap > 0.075
+            saturation_mismatch = both_colored and saturation_gap > 0.24
+            chroma_mismatch = both_colored and chroma_gap > 24.0
+
+            if hue_mismatch or saturation_mismatch or chroma_mismatch:
                 off_color_pixels += 1
-                if hue_gap > 0.12:
+                if (hue_gap > 0.12 or saturation_gap > 0.40
+                        or chroma_gap > 40.0):
                     strong_off_color_pixels += 1
 
         off_color_ratio = off_color_pixels / max(1, len(object_indices))
@@ -987,11 +1007,11 @@ def analyze_image_monochrome(image_bytes):
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
         elif (final_score >= MONO_TRUE_THRESHOLD
-              and off_color_ratio <= 0.16
-              and strong_off_color_ratio <= 0.10):
+              and off_color_ratio <= 0.08
+              and strong_off_color_ratio <= 0.04):
             is_monochrome = True
             verdict_text = "Основной цвет совпадает с фоном; заметных цветных деталей мало"
-        elif (off_color_ratio >= 0.28 or strong_off_color_ratio >= 0.20):
+        elif (off_color_ratio >= 0.18 or strong_off_color_ratio >= 0.10):
             is_monochrome = False
             verdict_text = "Есть заметная доля участков другого цветового тона"
         elif final_score <= MONO_FALSE_THRESHOLD:
