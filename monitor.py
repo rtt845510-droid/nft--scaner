@@ -906,6 +906,9 @@ def analyze_image_monochrome(image_bytes):
         background_colors = []
         pixel_scores = []
         pixel_deltas = []
+        hue_gaps = []
+        chroma_gaps = []
+        saturation_gaps = []
         off_color_pixels = 0
         strong_off_color_pixels = 0
         for index in object_indices:
@@ -937,6 +940,9 @@ def analyze_image_monochrome(image_bytes):
                 + (lab_obj[2] - lab_bg[2]) ** 2
             ) ** 0.5
             saturation_gap = abs(sat_obj - sat_bg)
+            hue_gaps.append(hue_gap)
+            chroma_gaps.append(chroma_gap)
+            saturation_gaps.append(saturation_gap)
 
             # Не штрафуем почти серые блики/тени: Hue у них нестабилен.
             # Но если оба участка цветные, учитываем не только Hue,
@@ -1036,6 +1042,14 @@ def analyze_image_monochrome(image_bytes):
             "strong_off_color_ratio": round(strong_off_color_ratio, 3),
             "base_score": round(base_score, 1),
             "color_penalty": round(color_penalty, 1),
+            "object_median_rgb": object_color,
+            "background_median_rgb": background_color,
+            "median_hue_gap": round(_percentile(hue_gaps, 50), 4),
+            "p85_hue_gap": round(_percentile(hue_gaps, 85), 4),
+            "median_chroma_gap": round(_percentile(chroma_gaps, 50), 2),
+            "p85_chroma_gap": round(_percentile(chroma_gaps, 85), 2),
+            "median_saturation_gap": round(_percentile(saturation_gaps, 50), 3),
+            "p85_saturation_gap": round(_percentile(saturation_gaps, 85), 3),
         }
 
     except Exception as error:
@@ -1645,6 +1659,20 @@ async def main():
                     "base_score=", monochrome_analysis.get("base_score", "—"),
                     "color_penalty=", monochrome_analysis.get("color_penalty", "—"),
                     "segmentation=", monochrome_analysis.get("segmentation", "—"),
+                    "object_rgb=", monochrome_analysis.get("object_median_rgb", "—"),
+                    "background_rgb=", monochrome_analysis.get("background_median_rgb", "—"),
+                    "hue_p50/p85=", (
+                        monochrome_analysis.get("median_hue_gap", "—"),
+                        monochrome_analysis.get("p85_hue_gap", "—"),
+                    ),
+                    "chroma_p50/p85=", (
+                        monochrome_analysis.get("median_chroma_gap", "—"),
+                        monochrome_analysis.get("p85_chroma_gap", "—"),
+                    ),
+                    "sat_p50/p85=", (
+                        monochrome_analysis.get("median_saturation_gap", "—"),
+                        monochrome_analysis.get("p85_saturation_gap", "—"),
+                    ),
                 )
 
                 if wants_monochrome:
