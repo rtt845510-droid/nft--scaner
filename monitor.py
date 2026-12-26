@@ -909,6 +909,8 @@ def analyze_image_monochrome(image_bytes):
         hue_gaps = []
         chroma_gaps = []
         saturation_gaps = []
+        object_saturations = []
+        background_saturations = []
         off_color_pixels = 0
         strong_off_color_pixels = 0
         for index in object_indices:
@@ -931,7 +933,8 @@ def analyze_image_monochrome(image_bytes):
             hue_gap = min(hue_gap, 1.0 - hue_gap)
             sat_obj = hsv_obj[1]
             sat_bg = hsv_bg[1]
-            sat_avg = (sat_obj + sat_bg) / 2.0
+            object_saturations.append(sat_obj)
+            background_saturations.append(sat_bg)
 
             lab_obj = _rgb_to_lab(color)
             lab_bg = _rgb_to_lab(bg_color)
@@ -979,8 +982,12 @@ def analyze_image_monochrome(image_bytes):
         # и Lab-chroma; для почти нейтральных участков Hue не используем.
         background_match_pixels = sum(
             1
-            for hue_gap, chroma_gap, saturation_gap in zip(
-                hue_gaps, chroma_gaps, saturation_gaps
+            for hue_gap, chroma_gap, saturation_gap, sat_obj, sat_bg in zip(
+                hue_gaps,
+                chroma_gaps,
+                saturation_gaps,
+                object_saturations,
+                background_saturations,
             )
             if (
                 min(sat_obj, sat_bg) >= 0.18
