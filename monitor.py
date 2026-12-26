@@ -994,7 +994,7 @@ def analyze_image_monochrome(image_bytes):
         # Доминирующий цвет служит дополнительной проверкой, а не заменой
         # анализа площади. Разноцветные мелкие элементы не получают
         # непропорционально большой штраф.
-        base_score = similar_fraction * 75.0 + dominant_score * 0.25
+        base_score = similar_fraction * 100.0
         color_penalty = 0.0
         final_score = int(round(max(0, min(100, base_score))))
 
@@ -1013,10 +1013,10 @@ def analyze_image_monochrome(image_bytes):
         if confidence == "low":
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif similar_fraction >= 0.38 and final_score >= 58:
+        elif similar_fraction >= 0.38:
             is_monochrome = True
             verdict_text = "Основная площадь подарка близка по цвету к фону; контрастные детали допустимы"
-        elif similar_fraction <= 0.22 or final_score <= 42:
+        elif similar_fraction <= 0.22:
             is_monochrome = False
             verdict_text = "Основная площадь подарка заметно отличается от цвета фона"
         else:
