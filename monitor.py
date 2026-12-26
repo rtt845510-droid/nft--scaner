@@ -1620,6 +1620,10 @@ async def main():
                     "reason=", monochrome_analysis.get("reason", ""),
                     "delta_e=", monochrome_analysis.get("dominant_delta_e", "—"),
                     "similar_pixels=", monochrome_analysis.get("similar_pixel_ratio", "—"),
+                    "off_color=", monochrome_analysis.get("off_color_ratio", "—"),
+                    "strong_off_color=", monochrome_analysis.get("strong_off_color_ratio", "—"),
+                    "base_score=", monochrome_analysis.get("base_score", "—"),
+                    "color_penalty=", monochrome_analysis.get("color_penalty", "—"),
                     "segmentation=", monochrome_analysis.get("segmentation", "—"),
                 )
 
