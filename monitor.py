@@ -983,9 +983,13 @@ def analyze_image_monochrome(image_bytes):
                 hue_gaps, chroma_gaps, saturation_gaps
             )
             if (
-                hue_gap <= 0.10 and chroma_gap <= 60.0
+                min(sat_obj, sat_bg) >= 0.18
+                and hue_gap <= 0.055
+                and chroma_gap <= 28.0
+                and saturation_gap <= 0.28
             ) or (
-                saturation_gap <= 0.12 and chroma_gap <= 25.0
+                max(sat_obj, sat_bg) < 0.18
+                and chroma_gap <= 18.0
             )
         )
         similar_fraction = background_match_pixels / max(1, len(object_indices))
@@ -1013,12 +1017,12 @@ def analyze_image_monochrome(image_bytes):
         if confidence == "low":
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif similar_fraction >= 0.30:
+        elif similar_fraction >= 0.55:
             is_monochrome = True
-            verdict_text = "Основная площадь подарка близка по цвету к фону; контрастные детали допустимы"
-        elif similar_fraction <= 0.18:
+            verdict_text = "Более половины видимой площади подарка близка по цвету к фону; небольшие контрастные детали допустимы"
+        elif similar_fraction <= 0.35:
             is_monochrome = False
-            verdict_text = "Основная площадь подарка заметно отличается от цвета фона"
+            verdict_text = "Большая часть видимой площади подарка отличается по цвету от фона"
         else:
             is_monochrome = None
             verdict_text = "Пограничное сходство цветов: нужен более качественный кадр"
