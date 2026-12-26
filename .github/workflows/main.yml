@@ -1,9 +1,6 @@
 name: Portal Monitor
 
 on:
-  push:
-    paths:
-      - 'monitor.py'
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch: {}
