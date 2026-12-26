@@ -1013,10 +1013,10 @@ def analyze_image_monochrome(image_bytes):
         if confidence == "low":
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif similar_fraction >= 0.38:
+        elif similar_fraction >= 0.30:
             is_monochrome = True
             verdict_text = "Основная площадь подарка близка по цвету к фону; контрастные детали допустимы"
-        elif similar_fraction <= 0.22:
+        elif similar_fraction <= 0.18:
             is_monochrome = False
             verdict_text = "Основная площадь подарка заметно отличается от цвета фона"
         else:
