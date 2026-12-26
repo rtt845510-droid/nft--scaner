@@ -1711,7 +1711,10 @@ async def main():
             print("Пропущено: монохром не определён:", skipped_monochrome_unknown)
             print("Пропущено: не монохром:", skipped_monochrome_false)
 
-            if is_once and found_count > 0:
+            if is_once:
+                # "Найти сейчас" — один проход по результатам Portal.
+                # Не оставляем запрос висеть и повторяться каждые 5 минут,
+                # если за этот проход подходящих подарков не нашлось.
                 update_response = (
                     supabase.table("user_alerts")
                     .update({"is_active": False})
@@ -1719,14 +1722,15 @@ async def main():
                     .execute()
                 )
                 if update_response.data:
-                    print("Одноразовый запрос завершён.")
+                    if found_count > 0:
+                        print("Одноразовый запрос завершён: найдены подарки.")
+                    else:
+                        print(
+                            "Одноразовый запрос завершён: подходящих подарков "
+                            "в текущей выдаче Portal не найдено."
+                        )
                 else:
                     print("Не удалось отключить одноразовый запрос.")
-            elif is_once:
-                print(
-                    "Одноразовый запрос оставлен активным: "
-                    "новых находок не сохранено."
-                )
 
         except Exception as error:
             print(f"[{owner_id}] Portal/search error:", repr(error))
