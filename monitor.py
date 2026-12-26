@@ -1,4 +1,3 @@
-# Temporary verification trigger
 import os
 import re
 import html
