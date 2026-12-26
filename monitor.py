@@ -907,6 +907,8 @@ def analyze_image_monochrome(image_bytes):
         background_colors = []
         pixel_scores = []
         pixel_deltas = []
+        off_color_pixels = 0
+        strong_off_color_pixels = 0
         for index in object_indices:
             x = index % width
             y = index // width
@@ -917,6 +919,22 @@ def analyze_image_monochrome(image_bytes):
             background_colors.append(bg_color)
             pixel_scores.append(score)
             pixel_deltas.append(delta)
+
+            # Отдельно проверяем цветовую согласованность каждого участка.
+            # Разница яркости (свет/тень/блик) допустима, но другой Hue —
+            # признак цветной детали, а не монохромного оформления.
+            hsv_obj = colorsys.rgb_to_hsv(*(channel / 255.0 for channel in color))
+            hsv_bg = colorsys.rgb_to_hsv(*(channel / 255.0 for channel in bg_color))
+            hue_gap = abs(hsv_obj[0] - hsv_bg[0])
+            hue_gap = min(hue_gap, 1.0 - hue_gap)
+            sat_avg = (hsv_obj[1] + hsv_bg[1]) / 2.0
+            if sat_avg >= 0.20 and hue_gap > 0.075:
+                off_color_pixels += 1
+                if hue_gap > 0.12:
+                    strong_off_color_pixels += 1
+
+        off_color_ratio = off_color_pixels / max(1, len(object_indices))
+        strong_off_color_ratio = strong_off_color_pixels / max(1, len(object_indices))
 
         object_color = _median_rgb(object_colors)
         background_color = _median_rgb(background_colors)
@@ -938,13 +956,20 @@ def analyze_image_monochrome(image_bytes):
 
         # Средний цвет не решает всё: медиана пикселей, нижний квантиль
         # и доля пикселей в допустимом цветном диапазоне защищают от выбросов.
-        final_score = (
-            median_score * 0.42
-            + dominant_score * 0.28
+        base_score = (
+            median_score * 0.35
+            + dominant_score * 0.20
             + similar_fraction * 100 * 0.20
             + lower_score * 0.10
+            + _percentile(pixel_scores, 15) * 0.15
         )
-        final_score = int(round(max(0, min(100, final_score))))
+
+        # Цветные фрагменты должны снижать оценку независимо от доминирующего
+        # оттенка: иначе большая однотонная площадь маскирует разноцветные детали.
+        # Небольшие блики/тени не штрафуются, поскольку Hue учитывается только
+        # при достаточной насыщенности обоих сравниваемых цветов.
+        color_penalty = min(32.0, off_color_ratio * 100.0 * 0.85)
+        final_score = int(round(max(0, min(100, base_score - color_penalty))))
 
         object_ratio = len(object_indices) / roi_area
         border_quality = model["residual"]
@@ -961,9 +986,14 @@ def analyze_image_monochrome(image_bytes):
         if confidence == "low":
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif final_score >= MONO_TRUE_THRESHOLD:
+        elif (final_score >= MONO_TRUE_THRESHOLD
+              and off_color_ratio <= 0.16
+              and strong_off_color_ratio <= 0.10):
             is_monochrome = True
-            verdict_text = "Основной цвет подарка близок к цвету фона"
+            verdict_text = "Основной цвет совпадает с фоном; заметных цветных деталей мало"
+        elif (off_color_ratio >= 0.28 or strong_off_color_ratio >= 0.20):
+            is_monochrome = False
+            verdict_text = "Есть заметная доля участков другого цветового тона"
         elif final_score <= MONO_FALSE_THRESHOLD:
             is_monochrome = False
             verdict_text = "Цвет подарка заметно отличается от фона"
@@ -982,6 +1012,10 @@ def analyze_image_monochrome(image_bytes):
             "segmentation": segmentation,
             "dominant_delta_e": round(dominant_delta, 2),
             "similar_pixel_ratio": round(similar_fraction, 3),
+            "off_color_ratio": round(off_color_ratio, 3),
+            "strong_off_color_ratio": round(strong_off_color_ratio, 3),
+            "base_score": round(base_score, 1),
+            "color_penalty": round(color_penalty, 1),
         }
 
     except Exception as error:
