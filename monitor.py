@@ -1525,6 +1525,7 @@ async def save_finding(
         f"Фон: {html.escape(str(backdrop or '—'))}\n"
         f"Цена покупки: <b>{price:.2f} GRAM</b>\n"
         f"Монохром: <b>{mono_status}</b> ({mono_score}/100)\n"
+        f"Совпадение основной площади с фоном: <b>{round((monochrome_analysis or {}).get('background_match_ratio', 0) * 100)}%</b>\n"
         f"Номер — оценка: <b>{number_score}/100</b>\n"
         f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}"
     )
