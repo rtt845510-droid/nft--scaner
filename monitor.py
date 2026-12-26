@@ -973,29 +973,30 @@ def analyze_image_monochrome(image_bytes):
         )
         median_score = _percentile(pixel_scores, 50)
         lower_score = _percentile(pixel_scores, 30)
-        # Не используем Delta E как жёсткий пиксельный фильтр:
-        # он сильно зависит от яркости/насыщенности и ломает пастельные оттенки.
-        # Считаем долю пикселей с близким цветовым тоном.
-        similar_fraction = sum(
-            1 for value in pixel_scores if value >= 72.0
-        ) / max(1, len(pixel_scores))
-
-        # Средний цвет не решает всё: медиана пикселей, нижний квантиль
-        # и доля пикселей в допустимом цветном диапазоне защищают от выбросов.
-        base_score = (
-            median_score * 0.35
-            + dominant_score * 0.20
-            + similar_fraction * 100 * 0.20
-            + lower_score * 0.10
-            + _percentile(pixel_scores, 15) * 0.15
+        # Главный критерий — доля площади подарка, цвет которой близок к фону.
+        # Небольшие контрастные детали допустимы и не должны «перевешивать»
+        # большую совпадающую область. Для цветных пикселей сравниваем Hue
+        # и Lab-chroma; для почти нейтральных участков Hue не используем.
+        background_match_pixels = sum(
+            1
+            for hue_gap, chroma_gap, saturation_gap in zip(
+                hue_gaps, chroma_gaps, saturation_gaps
+            )
+            if (
+                hue_gap <= 0.10 and chroma_gap <= 60.0
+            ) or (
+                saturation_gap <= 0.12 and chroma_gap <= 25.0
+            )
         )
+        similar_fraction = background_match_pixels / max(1, len(object_indices))
 
-        # Цветные фрагменты должны снижать оценку независимо от доминирующего
-        # оттенка: иначе большая однотонная площадь маскирует разноцветные детали.
-        # Небольшие блики/тени не штрафуются, поскольку Hue учитывается только
-        # при достаточной насыщенности обоих сравниваемых цветов.
-        color_penalty = min(32.0, off_color_ratio * 100.0 * 0.85)
-        final_score = int(round(max(0, min(100, base_score - color_penalty))))
+        # Итоговая оценка в первую очередь отражает площадь совпадения.
+        # Доминирующий цвет служит дополнительной проверкой, а не заменой
+        # анализа площади. Разноцветные мелкие элементы не получают
+        # непропорционально большой штраф.
+        base_score = similar_fraction * 75.0 + dominant_score * 0.25
+        color_penalty = 0.0
+        final_score = int(round(max(0, min(100, base_score))))
 
         object_ratio = len(object_indices) / roi_area
         border_quality = model["residual"]
@@ -1012,17 +1013,12 @@ def analyze_image_monochrome(image_bytes):
         if confidence == "low":
             is_monochrome = None
             verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif (final_score >= MONO_TRUE_THRESHOLD
-              and off_color_ratio <= 0.08
-              and strong_off_color_ratio <= 0.04):
+        elif similar_fraction >= 0.38 and final_score >= 58:
             is_monochrome = True
-            verdict_text = "Основной цвет совпадает с фоном; заметных цветных деталей мало"
-        elif (off_color_ratio >= 0.18 or strong_off_color_ratio >= 0.10):
+            verdict_text = "Основная площадь подарка близка по цвету к фону; контрастные детали допустимы"
+        elif similar_fraction <= 0.22 or final_score <= 42:
             is_monochrome = False
-            verdict_text = "Есть заметная доля участков другого цветового тона"
-        elif final_score <= MONO_FALSE_THRESHOLD:
-            is_monochrome = False
-            verdict_text = "Цвет подарка заметно отличается от фона"
+            verdict_text = "Основная площадь подарка заметно отличается от цвета фона"
         else:
             is_monochrome = None
             verdict_text = "Пограничное сходство цветов: нужен более качественный кадр"
@@ -1038,6 +1034,7 @@ def analyze_image_monochrome(image_bytes):
             "segmentation": segmentation,
             "dominant_delta_e": round(dominant_delta, 2),
             "similar_pixel_ratio": round(similar_fraction, 3),
+            "background_match_ratio": round(similar_fraction, 3),
             "off_color_ratio": round(off_color_ratio, 3),
             "strong_off_color_ratio": round(strong_off_color_ratio, 3),
             "base_score": round(base_score, 1),
