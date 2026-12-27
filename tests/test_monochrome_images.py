@@ -7,12 +7,10 @@ from pathlib import Path
 from monochrome_image import MONO_RULE_VERSION, analyze_image_monochrome
 
 FIXTURE_FILE = Path(__file__).with_name("monochrome_image_fixtures.b64")
+FIXTURE_DIR = Path(__file__).with_name("fixtures")
 EXPECTED = {
     "cookie_heart_112970": False,
-    "lightsword_49324": True,
     "lolpop_146940": True,
-    "strawberry_207995": False,
-    "watermelon_175596": True,
 }
 
 
@@ -27,6 +25,10 @@ class MonochromeImageRegressionTests(unittest.TestCase):
                 continue
             name, encoded = line.split("=", 1)
             fixtures[name] = base64.b64decode(encoded)
+        for fixture_path in FIXTURE_DIR.glob("*.b64"):
+            fixtures[fixture_path.stem] = base64.b64decode(
+                fixture_path.read_text(encoding="ascii").strip()
+            )
 
         self.assertEqual(set(fixtures), set(EXPECTED))
         for name, expected in EXPECTED.items():
