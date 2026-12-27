@@ -15,6 +15,7 @@ import aiohttp
 import aportalsmp as portals
 from aportalsmp import update_auth
 from supabase import create_client
+from monochrome_rules import MONO_RULE_VERSION, score_area_similarity
 
 try:
     from PIL import Image, ImageFile, ImageOps, ImageFilter
@@ -911,6 +912,8 @@ def analyze_image_monochrome(image_bytes):
         saturation_gaps = []
         object_saturations = []
         background_saturations = []
+        object_chromas = []
+        background_chromas = []
         off_color_pixels = 0
         strong_off_color_pixels = 0
         for index in object_indices:
@@ -938,6 +941,10 @@ def analyze_image_monochrome(image_bytes):
 
             lab_obj = _rgb_to_lab(color)
             lab_bg = _rgb_to_lab(bg_color)
+            object_chroma = (lab_obj[1] ** 2 + lab_obj[2] ** 2) ** 0.5
+            background_chroma = (lab_bg[1] ** 2 + lab_bg[2] ** 2) ** 0.5
+            object_chromas.append(object_chroma)
+            background_chromas.append(background_chroma)
             chroma_gap = (
                 (lab_obj[1] - lab_bg[1]) ** 2
                 + (lab_obj[2] - lab_bg[2]) ** 2
@@ -974,37 +981,20 @@ def analyze_image_monochrome(image_bytes):
             object_color,
             background_color,
         )
-        median_score = _percentile(pixel_scores, 50)
-        lower_score = _percentile(pixel_scores, 30)
-        # Главный критерий — доля площади подарка, цвет которой близок к фону.
-        # Небольшие контрастные детали допустимы и не должны «перевешивать»
-        # большую совпадающую область. Для цветных пикселей сравниваем Hue
-        # и Lab-chroma; для почти нейтральных участков Hue не используем.
-        background_match_pixels = sum(
-            1
-            for hue_gap, chroma_gap, saturation_gap, sat_obj, sat_bg in zip(
-                hue_gaps,
-                chroma_gaps,
-                saturation_gaps,
-                object_saturations,
-                background_saturations,
-            )
-            if (
-                min(sat_obj, sat_bg) >= 0.18
-                and hue_gap <= 0.055
-                and chroma_gap <= 28.0
-                and saturation_gap <= 0.28
-            ) or (
-                max(sat_obj, sat_bg) < 0.18
-                and chroma_gap <= 18.0
-            )
-        )
-        similar_fraction = background_match_pixels / max(1, len(object_indices))
 
-        # Итоговая оценка в первую очередь отражает площадь совпадения.
-        # Доминирующий цвет служит дополнительной проверкой, а не заменой
-        # анализа площади. Разноцветные мелкие элементы не получают
-        # непропорционально большой штраф.
+        # Итоговая оценка — взвешенная доля ПЛОЩАДИ объекта, совпадающей
+        # с локальным цветом фона в перцептивном Lab-пространстве.
+        # ΔE учитывает и цветность, и заметное отличие яркости; Hue защищает
+        # от ложного совпадения разных цветов с похожей яркостью.
+        # Нейтральные детали (металл, блики, палочка) получают малый вес,
+        # а не превращают весь подарок в «не монохром».
+        area_score = score_area_similarity(
+            pixel_deltas,
+            hue_gaps,
+            object_chromas,
+            background_chromas,
+        )
+        similar_fraction = area_score["score"]
         base_score = similar_fraction * 100.0
         color_penalty = 0.0
         final_score = int(round(max(0, min(100, base_score))))
@@ -1012,8 +1002,12 @@ def analyze_image_monochrome(image_bytes):
         object_ratio = len(object_indices) / roi_area
         border_quality = model["residual"]
 
-        if (border_quality <= 5.0 and 0.06 <= object_ratio <= 0.72
-                and len(object_indices) >= 500 and opaque_ratio >= 0.90):
+        if (segmentation != "контур + заполнение"):
+            # При незамкнутом контуре у нас есть только заметные краевые
+            # пиксели, но нет надёжной площади всего подарка.
+            confidence = "low"
+        elif (border_quality <= 5.0 and 0.06 <= object_ratio <= 0.72
+              and len(object_indices) >= 500 and opaque_ratio >= 0.90):
             confidence = "high"
         elif (border_quality <= 11.0 and 0.035 <= object_ratio <= 0.82
               and len(object_indices) >= 250):
@@ -1021,18 +1015,19 @@ def analyze_image_monochrome(image_bytes):
         else:
             confidence = "low"
 
+        is_monochrome = area_score["is_monochrome"]
         if confidence == "low":
             is_monochrome = None
-            verdict_text = "Недостаточная уверенность: результат не используется как Да/Нет"
-        elif similar_fraction >= 0.55:
-            is_monochrome = True
-            verdict_text = "Более половины видимой площади подарка близка по цвету к фону; небольшие контрастные детали допустимы"
-        elif similar_fraction <= 0.35:
-            is_monochrome = False
-            verdict_text = "Большая часть видимой площади подарка отличается по цвету от фона"
+            verdict_text = "Недостаточная уверенность в выделении всей площади подарка"
+        elif is_monochrome is True:
+            verdict_text = (
+                "Большая часть площади подарка близка к цвету фона; "
+                "малые нейтральные и контрастные детали допустимы"
+            )
+        elif is_monochrome is False:
+            verdict_text = "Большая часть площади подарка отличается от цвета фона"
         else:
-            is_monochrome = None
-            verdict_text = "Пограничное сходство цветов: нужен более качественный кадр"
+            verdict_text = "Пограничное сходство: доля совпадения недостаточна для уверенного вывода"
 
         return {
             "is_monochrome": is_monochrome,
@@ -1044,8 +1039,12 @@ def analyze_image_monochrome(image_bytes):
             "object_ratio": round(object_ratio, 3),
             "segmentation": segmentation,
             "dominant_delta_e": round(dominant_delta, 2),
-            "similar_pixel_ratio": round(similar_fraction, 3),
+            "similar_pixel_ratio": round(area_score["matched_ratio"], 3),
             "background_match_ratio": round(similar_fraction, 3),
+            "matched_color_ratio": round(area_score["matched_ratio"], 3),
+            "neutral_accent_ratio": round(area_score["neutral_accent_ratio"], 3),
+            "mismatched_area_ratio": round(area_score["mismatched_ratio"], 3),
+            "mono_rule_version": MONO_RULE_VERSION,
             "off_color_ratio": round(off_color_ratio, 3),
             "strong_off_color_ratio": round(strong_off_color_ratio, 3),
             "base_score": round(base_score, 1),
@@ -1663,6 +1662,9 @@ async def main():
                     "reason=", monochrome_analysis.get("reason", ""),
                     "delta_e=", monochrome_analysis.get("dominant_delta_e", "—"),
                     "similar_pixels=", monochrome_analysis.get("similar_pixel_ratio", "—"),
+                    "area_match=", monochrome_analysis.get("background_match_ratio", "—"),
+                    "neutral_accents=", monochrome_analysis.get("neutral_accent_ratio", "—"),
+                    "mono_rule=", monochrome_analysis.get("mono_rule_version", "—"),
                     "off_color=", monochrome_analysis.get("off_color_ratio", "—"),
                     "strong_off_color=", monochrome_analysis.get("strong_off_color_ratio", "—"),
                     "base_score=", monochrome_analysis.get("base_score", "—"),
