@@ -354,10 +354,10 @@ if(!items||items.length===0){const empty=document.createElement('div');empty.cla
 items.forEach(item=>{if(!item)return;const opt=document.createElement('div');opt.className='dropdown-option';opt.innerText=item;opt.onclick=(e)=>{e.stopPropagation();selectValue(item,item);};optionsContainer.appendChild(opt);});
 }
 function selectValue(val,displayText){textEl.innerText=displayText;container.classList.remove('open');haptic();config.onSelect(val);}
-trigger.addEventListener('click',(e)=>{e.stopPropagation();document.querySelectorAll('.custom-select').forEach(el=>{if(el!==container)el.classList.remove('open');});container.classList.toggle('open');if(container.classList.contains('open')){searchInput.value='';emptyMessage=t('noResults');renderOptions(config.data(),true);setTimeout(()=>{try{searchInput.focus();}catch(e){}},100);}});
+trigger.addEventListener('click',(e)=>{e.stopPropagation();document.querySelectorAll('.custom-select').forEach(el=>{if(el!==container)el.classList.remove('open');});container.classList.toggle('open');if(container.classList.contains('open')){searchInput.value='';renderOptions(config.data(),true);setTimeout(()=>{try{searchInput.focus();}catch(e){}},100);}});
 document.addEventListener('click',(e)=>{if(!container.contains(e.target))container.classList.remove('open');});
 searchInput.addEventListener('click',(e)=>e.stopPropagation());
-searchInput.addEventListener('input',(e)=>{const term=e.target.value.toLowerCase().trim();emptyMessage=t('noResults');renderOptions((config.data()||[]).filter(item=>item&&item.toLowerCase().includes(term)),term==='');});
+searchInput.addEventListener('input',(e)=>{const term=e.target.value.toLowerCase().trim();const source=config.data()||[];if(source.length)emptyMessage=t('noResults');renderOptions(source.filter(item=>item&&item.toLowerCase().includes(term)),term==='');});
 return {refresh:(message)=>{emptyMessage=message||t('noResults');renderOptions(config.data()||[],true);},showMessage:(message)=>{emptyMessage=message;renderOptions([],true);}};
 }
 async function loadCollections(){
