@@ -58,13 +58,11 @@ IMAGE_ANALYSIS_SIZE = (192, 192)
 # Настройки цветового анализа. Это не «магические» универсальные числа:
 # они используются вместе с оценкой качества фона и уверенности сегментации.
 MONO_MASK_DELTA_E = 12.0
-MONO_SIMILAR_DELTA_E = 18.0
 MONO_BORDER_RATIO = 0.10
 MONO_CENTER_MARGIN = 0.10
 MONO_MIN_OBJECT_RATIO = 0.025
 MONO_MAX_OBJECT_RATIO = 0.88
-MONO_TRUE_THRESHOLD = 80
-MONO_FALSE_THRESHOLD = 62
+# Area-colour thresholds are defined centrally in monochrome_rules.py.
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -1051,8 +1049,12 @@ def analyze_image_monochrome(image_bytes):
             "color_penalty": round(color_penalty, 1),
             "object_median_rgb": object_color,
             "background_median_rgb": background_color,
+            "median_delta_e": round(_percentile(pixel_deltas, 50), 2),
+            "p75_delta_e": round(_percentile(pixel_deltas, 75), 2),
             "median_hue_gap": round(_percentile(hue_gaps, 50), 4),
             "p85_hue_gap": round(_percentile(hue_gaps, 85), 4),
+            "median_object_chroma": round(_percentile(object_chromas, 50), 2),
+            "median_background_chroma": round(_percentile(background_chromas, 50), 2),
             "median_chroma_gap": round(_percentile(chroma_gaps, 50), 2),
             "p85_chroma_gap": round(_percentile(chroma_gaps, 85), 2),
             "median_saturation_gap": round(_percentile(saturation_gaps, 50), 3),
