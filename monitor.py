@@ -238,7 +238,9 @@ def get_fragment_slug(gift, collection_name):
     value = str(collection_name or "").strip().lower()
     value = re.sub(r"\s*#?\d+\s*$", "", value)
     slug = re.sub(r"[^a-z0-9]", "", value)
-    return slug or None
+    if slug in ("", "any", "all", "allcollections"):
+        return None
+    return slug
 
 
 def safe_float(value, default=0.0):
