@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import html
 import asyncio
 import inspect
@@ -594,9 +595,9 @@ async def get_lottie_monochrome_analysis(slug, number):
     return result
 
 
-async def get_monochrome_analysis(gift, photo_url, cache):
+async def get_monochrome_analysis(gift, alert, photo_url, cache):
     number = get_number(gift)
-    collection = get_collection(gift, {})
+    collection = get_collection(gift, alert)
     slug = get_fragment_slug(gift, collection)
     lottie_key = f"lottie:{slug}:{number}" if slug and number else None
     if lottie_key and lottie_key in cache:
@@ -1165,7 +1166,7 @@ async def main():
 
                 photo = get_image_url(gift)
                 monochrome_analysis = await get_monochrome_analysis(
-                    gift, photo, monochrome_cache
+                    gift, alert, photo, monochrome_cache
                 )
                 mono_value = monochrome_analysis.get("is_monochrome")
 
