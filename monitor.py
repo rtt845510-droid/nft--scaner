@@ -1,6 +1,5 @@
 import os
 import re
-import json
 import html
 import asyncio
 import inspect
@@ -13,7 +12,6 @@ import aiohttp
 import aportalsmp as portals
 from aportalsmp import update_auth
 from supabase import create_client
-from monochrome_rules import MONO_RULE_VERSION, score_area_similarity
 
 from monochrome_catalogue import classify as classify_monochrome, resolve_collection as resolve_mono_collection, coverage as mono_catalogue_coverage
 
@@ -39,10 +37,6 @@ SELL_FEE_RATE = max(0.0, min(SELL_FEE_RATE, 0.5))
 
 MAX_CROSS_COLLECTIONS = 6
 MIN_COMPARABLES = 3
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
-IMAGE_DOWNLOAD_ATTEMPTS = 3
-IMAGE_TIMEOUT = 25
-IMAGE_ANALYSIS_SIZE = (192, 192)
 
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
