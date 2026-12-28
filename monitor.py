@@ -944,7 +944,7 @@ async def save_finding(
         f"Модель: {html.escape(str(model or '—'))}\n"
         f"Фон: {html.escape(str(backdrop or '—'))}\n"
         f"Цена покупки: <b>{price:.2f} GRAM</b>\n"
-        f"Монохром: <b>{mono_status}</b> ({mono_score}/100)\n"
+        f"Монохром: <b>{mono_status}</b> ({mono_score_text})\n"
         f"Цветовая группа: <b>{html.escape(str((monochrome_analysis or {}).get('color_family') or '—'))}</b>\n"
         f"Номер — оценка: <b>{number_score}/100</b>\n"
         f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}"
