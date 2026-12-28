@@ -502,7 +502,7 @@ async def portal_search(alert, auth_data):
     return await run_portal_search(kwargs)
 
 
-async async def get_monochrome_analysis(gift, alert, photo_url, cache):
+async def get_monochrome_analysis(gift, alert, photo_url, cache):
     """Classify exact Portal collection/model/backdrop against the audited catalogue."""
     collection = get_collection(gift, alert)
     resolved_collection = resolve_mono_collection(collection)
