@@ -227,7 +227,7 @@ def get_fragment_slug(gift, collection_name):
         value = first_value(gift, (key,))
         if value is None:
             continue
-        slug = str(value).strip().lower()
+        slug = str(readable_value(value) or "").strip().lower()
         slug = re.sub(r"-\d+$", "", slug)
         slug = re.sub(r"[^a-z0-9]", "", slug)
         if slug:
