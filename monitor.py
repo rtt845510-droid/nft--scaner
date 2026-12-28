@@ -214,28 +214,6 @@ def get_image_url(gift):
             return candidate
     return ""
 
-def get_fragment_slug(gift, collection_name):
-    """Resolve Fragment's lowercase collection slug for its Lottie asset."""
-    for key in ("collection_slug", "gift_slug", "short_name", "slug"):
-        value = first_value(gift, (key,))
-        if value is None:
-            continue
-        slug = str(readable_value(value) or "").strip().lower()
-        slug = re.sub(r"-\d+$", "", slug)
-        slug = re.sub(r"[^a-z0-9]", "", slug)
-        if slug:
-            return slug
-
-    # Portal sometimes returns only the display name (e.g. "Ice Cream").
-    # Fragment's asset paths use the compact lowercase collection name.
-    value = str(collection_name or "").strip().lower()
-    value = re.sub(r"\s*#?\d+\s*$", "", value)
-    slug = re.sub(r"[^a-z0-9]", "", value)
-    if slug in ("", "any", "all", "allcollections"):
-        return None
-    return slug
-
-
 def safe_float(value, default=0.0):
     try:
         result = float(value)
@@ -975,7 +953,7 @@ async def save_finding(
         f"Фон: {html.escape(str(backdrop or '—'))}\n"
         f"Цена покупки: <b>{price:.2f} GRAM</b>\n"
         f"Монохром: <b>{mono_status}</b> ({mono_score}/100)\n"
-        f"Совпадение основной площади с фоном: <b>{round((monochrome_analysis or {}).get('background_match_ratio', 0) * 100)}%</b>\n"
+        f"Цветовая группа: <b>{html.escape(str((monochrome_analysis or {}).get('color_family') or '—'))}</b>\n"
         f"Номер — оценка: <b>{number_score}/100</b>\n"
         f"Особенность: {html.escape(str(number_reason or 'Обычный номер'))}"
     )
@@ -1099,33 +1077,11 @@ async def main():
                     "score=", monochrome_analysis.get("score", 0),
                     "confidence=", monochrome_analysis.get("confidence", "none"),
                     "reason=", monochrome_analysis.get("reason", ""),
-                    "delta_e=", monochrome_analysis.get("dominant_delta_e", "—"),
-                    "similar_pixels=", monochrome_analysis.get("similar_pixel_ratio", "—"),
-                    "area_match=", monochrome_analysis.get("background_match_ratio", "—"),
-                    "neutral_accents=", monochrome_analysis.get("neutral_accent_ratio", "—"),
-                    "mono_rule=", monochrome_analysis.get("mono_rule_version", "—"),
-                    "source=", monochrome_analysis.get("analysis_source", "portal_image_fallback"),
-                    "color_metric=", monochrome_analysis.get("color_metric", "—"),
-                    "fragment_asset=", monochrome_analysis.get("fragment_asset", "—"),
-                    "off_color=", monochrome_analysis.get("off_color_ratio", "—"),
-                    "strong_off_color=", monochrome_analysis.get("strong_off_color_ratio", "—"),
-                    "base_score=", monochrome_analysis.get("base_score", "—"),
-                    "color_penalty=", monochrome_analysis.get("color_penalty", "—"),
-                    "segmentation=", monochrome_analysis.get("segmentation", "—"),
-                    "object_rgb=", monochrome_analysis.get("object_median_rgb", "—"),
-                    "background_rgb=", monochrome_analysis.get("background_median_rgb", "—"),
-                    "hue_p50/p85=", (
-                        monochrome_analysis.get("median_hue_gap", "—"),
-                        monochrome_analysis.get("p85_hue_gap", "—"),
-                    ),
-                    "chroma_p50/p85=", (
-                        monochrome_analysis.get("median_chroma_gap", "—"),
-                        monochrome_analysis.get("p85_chroma_gap", "—"),
-                    ),
-                    "sat_p50/p85=", (
-                        monochrome_analysis.get("median_saturation_gap", "—"),
-                        monochrome_analysis.get("p85_saturation_gap", "—"),
-                    ),
+                    "source=", monochrome_analysis.get("analysis_source", "audited_pair_catalogue"),
+                    "rule=", monochrome_analysis.get("mono_rule_version", "—"),
+                    "family=", monochrome_analysis.get("color_family", "—"),
+                    "catalog_version=", monochrome_analysis.get("catalog_version", "—"),
+                    "allowed_backdrops=", monochrome_analysis.get("allowed_backdrops", []),
                 )
 
                 if wants_monochrome:
