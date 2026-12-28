@@ -15,6 +15,7 @@ from supabase import create_client
 from monochrome_rules import MONO_RULE_VERSION, score_area_similarity
 
 from monochrome_image import PIL_AVAILABLE, analyze_image_monochrome
+from monochrome_lottie import Lottie_AVAILABLE, analyze_lottie_document
 
 
 # ============================================================
@@ -218,6 +219,25 @@ def get_image_url(gift):
         if parsed.scheme in ("http", "https") and parsed.netloc:
             return candidate
     return ""
+
+def get_fragment_slug(gift, collection_name):
+    """Resolve Fragment's lowercase collection slug for its Lottie asset."""
+    for key in ("collection_slug", "gift_slug", "short_name", "slug"):
+        value = first_value(gift, (key,))
+        if value is None:
+            continue
+        slug = str(value).strip().lower()
+        slug = re.sub(r"-\\d+$", "", slug)
+        slug = re.sub(r"[^a-z0-9]", "", slug)
+        if slug:
+            return slug
+
+    # Portal sometimes returns only the display name (e.g. "Ice Cream").
+    # Fragment's asset paths use the compact lowercase collection name.
+    value = str(collection_name or "").strip().lower()
+    value = re.sub(r"\\s*#?\\d+\\s*$", "", value)
+    slug = re.sub(r"[^a-z0-9]", "", value)
+    return slug or None
 
 
 def safe_float(value, default=0.0):
@@ -548,25 +568,78 @@ async def download_image(photo_url):
     raise RuntimeError(f"Не удалось загрузить изображение: {last_error!r}")
 
 
-async def get_monochrome_analysis(photo_url, cache):
-    if not photo_url:
-        return unknown_monochrome("Нет ссылки на изображение")
-    if photo_url in cache:
-        return cache[photo_url]
-    if not PIL_AVAILABLE:
-        result = unknown_monochrome("Pillow не установлен")
-        cache[photo_url] = result
-        return result
+async def get_lottie_monochrome_analysis(slug, number):
+    if not Lottie_AVAILABLE:
+        raise RuntimeError("rlottie-python недоступен")
+    if not slug or not number:
+        raise RuntimeError("Не удалось определить Fragment slug или номер подарка")
+    url = f"https://nft.fragment.com/gift/{slug}-{number}.lottie.json"
+    timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers={"User-Agent": "Mozilla/5.0 LOOTIX/1.0", "Accept": "application/json"},
+    ) as session:
+        async with session.get(url) as response:
+            if response.status != 200:
+                raise RuntimeError(f"Fragment Lottie HTTP {response.status}")
+            raw = await response.content.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                raise RuntimeError("Fragment Lottie превышает 4 MB")
+            if len(raw) < 100:
+                raise RuntimeError("Fragment Lottie пустой или повреждённый")
+    animation_data = json.loads(raw.decode("utf-8"))
+    result = analyze_lottie_document(animation_data)
+    result["analysis_source"] = "fragment_lottie"
+    result["fragment_asset"] = url
+    return result
 
-    try:
-        image_bytes = await download_image(photo_url)
-        result = analyze_image_monochrome(image_bytes)
-    except Exception as error:
-        print("Не удалось скачать изображение:", repr(error))
-        result = unknown_monochrome(
-            "Изображение недоступно после повторных попыток"
-        )
-    cache[photo_url] = result
+
+async def get_monochrome_analysis(gift, photo_url, cache):
+    number = get_number(gift)
+    collection = get_collection(gift, {})
+    slug = get_fragment_slug(gift, collection)
+    lottie_key = f"lottie:{slug}:{number}" if slug and number else None
+    if lottie_key and lottie_key in cache:
+        return cache[lottie_key]
+    if photo_url and photo_url in cache:
+        return cache[photo_url]
+
+    # Primary method: compare the isolated gift layer with the exact backdrop
+    # color embedded in Fragment's original Lottie asset.
+    if slug and number and Lottie_AVAILABLE:
+        try:
+            result = await get_lottie_monochrome_analysis(slug, number)
+            cache[lottie_key] = result
+            print(
+                "MONO LOTTIE:",
+                f"{slug}-{number}",
+                "score=", result.get("score"),
+                "verdict=", result.get("is_monochrome"),
+                "metric=", result.get("color_metric"),
+            )
+            return result
+        except Exception as error:
+            print("Fragment Lottie analysis unavailable; using image fallback:", repr(error))
+
+    # Fallback: existing screenshot/image segmentation path.
+    if not photo_url:
+        result = unknown_monochrome("Нет Fragment Lottie и ссылки на изображение")
+    elif not PIL_AVAILABLE:
+        result = unknown_monochrome("Pillow не установлен")
+    else:
+        try:
+            image_bytes = await download_image(photo_url)
+            result = analyze_image_monochrome(image_bytes)
+            result["analysis_source"] = "portal_image_fallback"
+        except Exception as error:
+            print("Не удалось скачать изображение:", repr(error))
+            result = unknown_monochrome(
+                "Fragment Lottie недоступен; изображение не удалось скачать"
+            )
+    if lottie_key:
+        cache[lottie_key] = result
+    if photo_url:
+        cache[photo_url] = result
     return result
 
 
@@ -1092,7 +1165,7 @@ async def main():
 
                 photo = get_image_url(gift)
                 monochrome_analysis = await get_monochrome_analysis(
-                    photo, monochrome_cache
+                    gift, photo, monochrome_cache
                 )
                 mono_value = monochrome_analysis.get("is_monochrome")
 
