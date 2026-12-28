@@ -959,9 +959,10 @@ async def save_finding(
     extra_mono = ""
     if monochrome_analysis:
         extra_mono = (
-            f"\nМетод сегментации: {html.escape(str(monochrome_analysis.get('segmentation', '—')))}"
-            f"\nМодель фона: {html.escape(str(monochrome_analysis.get('background_model', '—')))}"
-            f"\nΔE основного цвета: {html.escape(str(monochrome_analysis.get('dominant_delta_e', '—')))}"
+            f"\nМетод: проверенный каталог подарков"
+            f"\nЦветовая группа: {html.escape(str(monochrome_analysis.get('color_family') or '—'))}"
+            f"\nВерсия каталога: {html.escape(str(monochrome_analysis.get('catalog_version') or '—'))}"
+            f"\nПроверка: {html.escape(str(monochrome_analysis.get('reason') or '—'))}"
         )
 
     # Короткая подпись гарантированно помещается в лимит Telegram для фото.
