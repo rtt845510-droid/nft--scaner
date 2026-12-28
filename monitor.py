@@ -15,8 +15,7 @@ from aportalsmp import update_auth
 from supabase import create_client
 from monochrome_rules import MONO_RULE_VERSION, score_area_similarity
 
-from monochrome_image import PIL_AVAILABLE, analyze_image_monochrome
-from monochrome_lottie import Lottie_AVAILABLE, analyze_lottie_document
+from monochrome_catalogue import classify as classify_monochrome, resolve_collection as resolve_mono_collection, coverage as mono_catalogue_coverage
 
 
 # ============================================================
@@ -531,118 +530,44 @@ async def portal_search(alert, auth_data):
     return await run_portal_search(kwargs)
 
 
-async def download_image(photo_url):
-    """Повторяет загрузку при сетевых ошибках и неполных ответах."""
-    timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
-    last_error = None
-
-    for attempt in range(1, IMAGE_DOWNLOAD_ATTEMPTS + 1):
-        try:
-            async with aiohttp.ClientSession(
-                timeout=timeout,
-                headers={
-                    "User-Agent": "Mozilla/5.0 LOOTIX/1.0",
-                    "Accept": "image/avif,image/webp,image/png,image/*,*/*",
-                },
-            ) as session:
-                async with session.get(photo_url) as response:
-                    if response.status != 200:
-                        raise RuntimeError(f"HTTP {response.status}")
-                    content_length = response.headers.get("Content-Length")
-                    if content_length:
-                        expected = safe_float(content_length, 0)
-                        if expected > MAX_IMAGE_BYTES:
-                            raise RuntimeError("Изображение превышает лимит размера")
-                    image_bytes = await response.content.read(MAX_IMAGE_BYTES + 1)
-                    if len(image_bytes) > MAX_IMAGE_BYTES:
-                        raise RuntimeError("Изображение превышает лимит размера")
-                    if len(image_bytes) < 100:
-                        raise RuntimeError("Слишком мало данных изображения")
-                    return image_bytes
-        except Exception as error:
-            last_error = error
-            print(
-                f"Загрузка изображения: попытка {attempt}/{IMAGE_DOWNLOAD_ATTEMPTS}:",
-                repr(error),
-            )
-            if attempt < IMAGE_DOWNLOAD_ATTEMPTS:
-                await asyncio.sleep(attempt * 0.8)
-
-    raise RuntimeError(f"Не удалось загрузить изображение: {last_error!r}")
-
-
-async def get_lottie_monochrome_analysis(slug, number):
-    if not Lottie_AVAILABLE:
-        raise RuntimeError("rlottie-python недоступен")
-    if not slug or not number:
-        raise RuntimeError("Не удалось определить Fragment slug или номер подарка")
-    url = f"https://nft.fragment.com/gift/{slug}-{number}.lottie.json"
-    timeout = aiohttp.ClientTimeout(total=IMAGE_TIMEOUT, connect=10, sock_read=15)
-    async with aiohttp.ClientSession(
-        timeout=timeout,
-        headers={"User-Agent": "Mozilla/5.0 LOOTIX/1.0", "Accept": "application/json"},
-    ) as session:
-        async with session.get(url) as response:
-            if response.status != 200:
-                raise RuntimeError(f"Fragment Lottie HTTP {response.status}")
-            raw = await response.content.read(4 * 1024 * 1024 + 1)
-            if len(raw) > 4 * 1024 * 1024:
-                raise RuntimeError("Fragment Lottie превышает 4 MB")
-            if len(raw) < 100:
-                raise RuntimeError("Fragment Lottie пустой или повреждённый")
-    animation_data = json.loads(raw.decode("utf-8"))
-    result = analyze_lottie_document(animation_data)
-    result["analysis_source"] = "fragment_lottie"
-    result["fragment_asset"] = url
-    return result
-
-
 async def get_monochrome_analysis(gift, alert, photo_url, cache):
-    number = get_number(gift)
+    """Classify exact Portal collection/model/backdrop against the audited catalogue."""
     collection = get_collection(gift, alert)
-    slug = get_fragment_slug(gift, collection)
-    lottie_key = f"lottie:{slug}:{number}" if slug and number else None
-    if lottie_key and lottie_key in cache:
-        return cache[lottie_key]
-    if photo_url and photo_url in cache:
-        return cache[photo_url]
+    resolved_collection = resolve_mono_collection(collection)
 
-    # Primary method: compare the isolated gift layer with the exact backdrop
-    # color embedded in Fragment's original Lottie asset.
-    if slug and number and Lottie_AVAILABLE:
-        try:
-            result = await get_lottie_monochrome_analysis(slug, number)
-            cache[lottie_key] = result
-            print(
-                "MONO LOTTIE:",
-                f"{slug}-{number}",
-                "score=", result.get("score"),
-                "verdict=", result.get("is_monochrome"),
-                "metric=", result.get("color_metric"),
-            )
-            return result
-        except Exception as error:
-            print("Fragment Lottie analysis unavailable; using image fallback:", repr(error))
+    # Portal may return the collection title only in gift.name (e.g. "Ice Cream #123").
+    if not resolved_collection:
+        gift_title = readable_value(first_value(gift, ("name", "title")))
+        resolved_collection = resolve_mono_collection(gift_title)
 
-    # Fallback: existing screenshot/image segmentation path.
-    if not photo_url:
-        result = unknown_monochrome("Нет Fragment Lottie и ссылки на изображение")
-    elif not PIL_AVAILABLE:
-        result = unknown_monochrome("Pillow не установлен")
-    else:
-        try:
-            image_bytes = await download_image(photo_url)
-            result = analyze_image_monochrome(image_bytes)
-            result["analysis_source"] = "portal_image_fallback"
-        except Exception as error:
-            print("Не удалось скачать изображение:", repr(error))
-            result = unknown_monochrome(
-                "Fragment Lottie недоступен; изображение не удалось скачать"
-            )
-    if lottie_key:
-        cache[lottie_key] = result
-    if photo_url:
-        cache[photo_url] = result
+    model = get_model(gift)
+    backdrop = get_backdrop(gift)
+    cache_key = (
+        "audited-pair",
+        resolved_collection or str(collection or ""),
+        str(model or ""),
+        str(backdrop or ""),
+    )
+    if cache_key in cache:
+        return cache[cache_key]
+
+    result = classify_monochrome(resolved_collection, model, backdrop)
+    result["collection"] = resolved_collection or collection
+    result["model"] = model
+    result["backdrop"] = backdrop
+    cache[cache_key] = result
+
+    print(
+        "MONO CATALOGUE:",
+        "collection=", result.get("collection", "—"),
+        "model=", model or "—",
+        "backdrop=", backdrop or "—",
+        "verdict=", "YES" if result.get("is_monochrome") is True else "NO" if result.get("is_monochrome") is False else "UNKNOWN",
+        "source=", result.get("analysis_source"),
+        "family=", result.get("color_family", "—"),
+        "version=", result.get("catalog_version", "—"),
+        "reason=", result.get("reason", ""),
+    )
     return result
 
 
@@ -1086,8 +1011,7 @@ async def main():
     print("faportalsmp version:", version)
     print("Portal module:", getattr(portals, "__file__", "unknown"))
     print("Sell fee:", f"{SELL_FEE_RATE * 100:.1f}%")
-    print("Pillow available:", PIL_AVAILABLE)
-    print("Truncated image support:", PIL_AVAILABLE)
+    print("Monochrome catalogue:", mono_catalogue_coverage())
 
     try:
         print("Search signature:", inspect.signature(portals.search))
