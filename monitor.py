@@ -502,7 +502,7 @@ async def portal_search(alert, auth_data):
     return await run_portal_search(kwargs)
 
 
-async def get_monochrome_analysis(gift, alert, photo_url, cache):
+async async def get_monochrome_analysis(gift, alert, photo_url, cache):
     """Classify exact Portal collection/model/backdrop against the audited catalogue."""
     collection = get_collection(gift, alert)
     resolved_collection = resolve_mono_collection(collection)
@@ -919,7 +919,8 @@ async def save_finding(
     number_text = f"#{html.escape(str(number))}" if number is not None else "Не указан"
     number_score = number_analysis.get("score", 0) if number_analysis else 0
     number_reason = number_analysis.get("reason", "") if number_analysis else ""
-    mono_score = monochrome_analysis.get("score", 0) if monochrome_analysis else 0
+    mono_score = monochrome_analysis.get("score") if monochrome_analysis else None
+    mono_score_text = f"{mono_score:g}/100" if isinstance(mono_score, (int, float)) else "нет данных"
     mono_confidence = monochrome_analysis.get("confidence", "none") if monochrome_analysis else "none"
     confidence_names = {
         "high": "Высокая", "medium": "Средняя",
@@ -933,15 +934,6 @@ async def save_finding(
         mono_status = "Нет"
     else:
         mono_status = "Не удалось определить"
-
-    extra_mono = ""
-    if monochrome_analysis:
-        extra_mono = (
-            f"\nМетод: проверенный каталог подарков"
-            f"\nЦветовая группа: {html.escape(str(monochrome_analysis.get('color_family') or '—'))}"
-            f"\nВерсия каталога: {html.escape(str(monochrome_analysis.get('catalog_version') or '—'))}"
-            f"\nПроверка: {html.escape(str(monochrome_analysis.get('reason') or '—'))}"
-        )
 
     # Короткая подпись гарантированно помещается в лимит Telegram для фото.
     message = (
