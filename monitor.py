@@ -228,7 +228,7 @@ def get_fragment_slug(gift, collection_name):
         if value is None:
             continue
         slug = str(value).strip().lower()
-        slug = re.sub(r"-\\d+$", "", slug)
+        slug = re.sub(r"-\d+$", "", slug)
         slug = re.sub(r"[^a-z0-9]", "", slug)
         if slug:
             return slug
@@ -236,7 +236,7 @@ def get_fragment_slug(gift, collection_name):
     # Portal sometimes returns only the display name (e.g. "Ice Cream").
     # Fragment's asset paths use the compact lowercase collection name.
     value = str(collection_name or "").strip().lower()
-    value = re.sub(r"\\s*#?\\d+\\s*$", "", value)
+    value = re.sub(r"\s*#?\d+\s*$", "", value)
     slug = re.sub(r"[^a-z0-9]", "", value)
     return slug or None
 
